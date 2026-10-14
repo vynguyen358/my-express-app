@@ -1,17 +1,20 @@
 import { env } from "./config/env.js";
 import { connectDB, disconnectDB } from "./config/db.js";
 import app from "./app.js";
+import { startMqtt, stopMqtt } from "./services/mqttService.js";
 
 async function main() {
   await connectDB();
   const server = app.listen(env.port, () => {
     console.log(`Server chạy tại http://localhost:${env.port}  (${env.nodeEnv})`);
   });
+  startMqtt();
 
   // Tắt gọn khi nhấn Ctrl+C
   const shutdown = async () => {
     console.log("Đang tắt server...");
     server.close();
+    await stopMqtt();
     await disconnectDB();
     process.exit(0);
   };

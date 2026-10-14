@@ -5,7 +5,23 @@ export function notFound(req, res) {
 
 // Bộ xử lý lỗi chung (Express 5 tự chuyển lỗi của hàm async vào đây)
 export function errorHandler(err, req, res, next) {
-  const status = err.status || 500;
+  let status = err.status || 500;
+  let message = err.message;
+
+  if (err.name === "MulterError") {
+    status = err.code === "LIMIT_FILE_SIZE" ? 413 : 400;
+    message = err.code === "LIMIT_FILE_SIZE" ? "Ảnh quá lớn (tối đa 5MB)" : `Upload không hợp lệ: ${err.message}`;
+  } else if (err.name === "ValidationError") {
+    status = 400;
+    message = Object.values(err.errors).map((e) => e.message).join("; ");
+  } else if (err.name === "CastError") {
+    status = 400;
+    message = `Giá trị '${err.path}' không hợp lệ`;
+  } else if (err.code === 11000) {
+    status = 409;
+    message = `Đã tồn tại: ${Object.keys(err.keyValue || {}).join(", ")}`;
+  }
+
   if (status >= 500) console.error(err);
-  res.status(status).json({ error: status >= 500 ? "Lỗi máy chủ" : err.message });
+  res.status(status).json({ error: status >= 500 ? "Lỗi máy chủ" : message });
 }

@@ -1,6 +1,6 @@
 import "dotenv/config";
 
-const required = ["MONGODB_URI"];
+const required = ["MONGODB_URI", "JWT_SECRET"];
 const missing = required.filter((k) => !process.env[k]);
 if (missing.length) {
   console.error(`Thiếu biến môi trường trong .env: ${missing.join(", ")}`);
@@ -12,4 +12,20 @@ export const env = {
   nodeEnv: process.env.NODE_ENV || "development",
   mongoUri: process.env.MONGODB_URI,
   dbName: process.env.DB_NAME || "smarthome",
+  jwtSecret: process.env.JWT_SECRET,
+  jwtExpiresIn: process.env.JWT_EXPIRES_IN || "1d",
+  // Adafruit IO tài khoản UPSTREAM (bo -> server). Thiếu user/key thì server bỏ qua kết nối MQTT.
+  // Lưu ảnh trên S3. Key lấy từ AWS_ACCESS_KEY_ID / AWS_SECRET_ACCESS_KEY (SDK tự đọc từ môi trường).
+  s3: {
+    bucket: process.env.S3_BUCKET,
+    region: process.env.S3_REGION,
+    // Mọi ảnh luôn nằm trong một thư mục (mặc định `smarthome/`): bỏ "/" thừa và không bao giờ để trống
+    prefix: `${(process.env.S3_PREFIX || "smarthome").replace(/^\/+|\/+$/g, "") || "smarthome"}/`,
+    hasCredentials: Boolean(process.env.AWS_ACCESS_KEY_ID && process.env.AWS_SECRET_ACCESS_KEY),
+  },
+  mqtt: {
+    url: process.env.MQTT_URL || "mqtts://io.adafruit.com",
+    username: process.env.ADAFRUIT_UP_USER,
+    key: process.env.ADAFRUIT_UP_KEY,
+  },
 };
