@@ -6,6 +6,9 @@ export const tree = async (req, res) => res.json(await places.placeTree(req.quer
 
 export const get = async (req, res) => res.json(await places.getPlace(req.params.id, req.user));
 
+export const devices = async (req, res) =>
+  res.json(await places.listPlaceDevices(req.params.id, req.query, req.user));
+
 export const create = async (req, res) =>
   res.status(201).json(await places.createPlace(req.body, req.user));
 

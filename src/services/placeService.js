@@ -2,6 +2,7 @@ import Place, { PLACE_TYPES, PARENT_TYPES } from "../models/Place.js";
 import Device from "../models/Device.js";
 import { HttpError } from "../utils/httpError.js";
 import { assertExists } from "../utils/refs.js";
+import { isOnline } from "../utils/online.js";
 
 const isAdmin = (u) => u.role === "admin";
 const same = (a, b) => String(a ?? "") === String(b ?? "");
@@ -134,6 +135,21 @@ export async function updatePlace(id, data, actor) {
 
   await place.save();
   return place;
+}
+
+// Thiết bị đặt tại một vị trí; recursive=true thì gồm cả thiết bị ở các vị trí con (qua ancestors, 1 truy vấn)
+export async function listPlaceDevices(id, { recursive } = {}, actor) {
+  const place = await getPlace(id, actor);
+  const ids = [place._id];
+  if (recursive === true || recursive === "true") {
+    const children = await Place.find({ ancestors: place._id }, "_id");
+    ids.push(...children.map((c) => c._id));
+  }
+  const devices = await Device.find({ place_id: { $in: ids } })
+    .select("-registration_code")
+    .sort({ order: 1, device_name: 1 });
+  // online tính lúc đọc: có tin trong vòng 1 phút
+  return devices.map((d) => ({ ...d.toJSON(), online: isOnline(d) }));
 }
 
 // Không xóa vị trí còn vị trí con hoặc còn thiết bị

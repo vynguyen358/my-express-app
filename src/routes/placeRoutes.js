@@ -128,6 +128,31 @@ router.get("/tree", ctrl.tree);
  *       404: { description: Không tìm thấy }
  *       409: { description: Còn vị trí con hoặc thiết bị }
  */
+/**
+ * @openapi
+ * /places/{id}/devices:
+ *   get:
+ *     tags: [Places]
+ *     summary: Thiết bị đặt tại một vị trí (chủ vị trí hoặc admin)
+ *     description: |
+ *       Mặc định chỉ thiết bị đặt trực tiếp tại vị trí này. `recursive=true` gồm cả thiết bị ở các vị trí con
+ *       (vd xem cả nhà gồm mọi tầng, phòng). Mỗi thiết bị có thêm `online` (có tin trong vòng 1 phút).
+ *       Để đăng ký thêm thiết bị vào vị trí này dùng `POST /devices/register` với `place_id` của vị trí.
+ *     security: [{ bearerAuth: [] }]
+ *     parameters:
+ *       - { in: path, name: id, required: true, schema: { type: string } }
+ *       - { in: query, name: recursive, schema: { type: boolean, default: false }, description: Gồm cả vị trí con }
+ *     responses:
+ *       200:
+ *         description: OK
+ *         content:
+ *           application/json:
+ *             schema: { type: array, items: { $ref: '#/components/schemas/Device' } }
+ *       400: { description: id không hợp lệ }
+ *       403: { description: Không đủ quyền }
+ *       404: { description: Không tìm thấy vị trí }
+ */
+router.get("/:id/devices", ctrl.devices);
 router.get("/:id", ctrl.get);
 router.patch("/:id", ctrl.update);
 router.delete("/:id", ctrl.remove);

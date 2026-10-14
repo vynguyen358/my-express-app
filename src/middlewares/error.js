@@ -22,6 +22,7 @@ export function errorHandler(err, req, res, next) {
     message = `Đã tồn tại: ${Object.keys(err.keyValue || {}).join(", ")}`;
   }
 
-  if (status >= 500) console.error(err);
+  // Lỗi 5xx có chủ đích (vd 503 chưa cấu hình, 429) chỉ in một dòng; lỗi bất ngờ mới in cả stack
+  if (status >= 500) err.status ? console.error(`[${status}] ${err.message}`) : console.error(err);
   res.status(status).json({ error: status >= 500 ? "Lỗi máy chủ" : message });
 }

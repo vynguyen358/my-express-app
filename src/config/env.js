@@ -27,5 +27,8 @@ export const env = {
     url: process.env.MQTT_URL || "mqtts://io.adafruit.com",
     username: process.env.ADAFRUIT_UP_USER,
     key: process.env.ADAFRUIT_UP_KEY,
+    // Tài khoản DOWNSTREAM (server -> bo): backend publish lệnh điều khiển tại đây
+    downUsername: process.env.ADAFRUIT_DOWN_USER,
+    downKey: process.env.ADAFRUIT_DOWN_KEY,
   },
 };

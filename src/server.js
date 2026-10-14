@@ -2,6 +2,7 @@ import { env } from "./config/env.js";
 import { connectDB, disconnectDB } from "./config/db.js";
 import app from "./app.js";
 import { startMqtt, stopMqtt } from "./services/mqttService.js";
+import { stopDownstream } from "./services/downstreamService.js";
 
 async function main() {
   await connectDB();
@@ -15,6 +16,7 @@ async function main() {
     console.log("Đang tắt server...");
     server.close();
     await stopMqtt();
+    await stopDownstream();
     await disconnectDB();
     process.exit(0);
   };

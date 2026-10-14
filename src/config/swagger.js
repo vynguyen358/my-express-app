@@ -249,6 +249,41 @@ const fullSpec = swaggerJsdoc({
             size: { type: "integer", description: "Số byte" },
           },
         },
+        CommandInput: {
+          type: "object",
+          required: ["mode"],
+          properties: {
+            componentModelId: { type: "string", description: "Id loại linh kiện (actuator). Dùng một trong hai: componentModelId hoặc model" },
+            model: { type: "string", example: "fan-dc", description: "Tên loại linh kiện" },
+            mode: { type: "string", enum: ["on", "off"] },
+            val: { type: "number", example: 60, description: "Mức khi bật; bỏ trống nếu tắt hoặc là công tắc" },
+          },
+        },
+        Command: {
+          type: "object",
+          properties: {
+            _id: { type: "string" },
+            device_id: { type: "string" },
+            component_model_id: { type: "string" },
+            source: { type: "string", enum: ["dashboard", "automation", "schedule", "voice", "button"], example: "dashboard" },
+            payload: {
+              type: "object",
+              properties: { mode: { type: "string", enum: ["on", "off"] }, val: { type: "number", example: 60 } },
+            },
+            topic: { type: "string", example: "tuanvip069_downstream/feeds/00000000-0000-4000-8000-000000000401" },
+            issued_by: { type: "string", nullable: true },
+            sent_at: { type: "string", format: "date-time" },
+            online: { type: "boolean", description: "Thiết bị có đang online lúc gửi (lệnh vẫn được gửi dù offline)" },
+          },
+        },
+        CommandHistory: {
+          type: "object",
+          properties: {
+            deviceId: { type: "string" },
+            count: { type: "integer" },
+            items: { type: "array", items: { $ref: "#/components/schemas/Command" } },
+          },
+        },
         DeviceCreateInput: {
           type: "object",
           required: ["device_model_id"],
@@ -281,6 +316,7 @@ const fullSpec = swaggerJsdoc({
                 _id: { type: "string" },
                 device_model_id: { type: "string", nullable: true, description: "Mẫu được nhân bản; null với thiết bị cũ" },
                 registration_code: { type: "string", example: "ABCD2345", description: "Chỉ admin/developer thấy" },
+                online: { type: "boolean", description: "Có trong /devices/mine và /places/{id}/devices: có tin trong vòng 1 phút" },
                 registered_at: { type: "string", format: "date-time", nullable: true },
                 status: { type: "integer", enum: [0, 1, 2], description: "0 offline, 1 online, 2 mất phản hồi" },
                 last_seen: { type: "string", format: "date-time", nullable: true },
@@ -306,7 +342,7 @@ const fullSpec = swaggerJsdoc({
 });
 
 // Tách spec theo từng nhóm (tag) để Swagger UI hiển thị mỗi nhóm một trang
-export const swaggerGroups = ["Auth", "Users", "Places", "ComponentModels", "Types", "DeviceModels", "Devices", "Telemetry", "Images"];
+export const swaggerGroups = ["Auth", "Users", "Places", "ComponentModels", "Types", "DeviceModels", "Devices", "Telemetry", "Commands", "Images"];
 
 export function specForTag(tag) {
   const paths = {};
