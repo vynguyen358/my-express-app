@@ -2,24 +2,29 @@ require('dotenv').config();
 const express = require('express');
 const mongoose = require('mongoose');
 
-const app = express();
-const PORT = process.env.PORT || 5000;
+// Khởi chạy MQTT Client lắng nghe Adafruit IO
+require('./mqttClient');
 
-// Middleware đọc JSON
+const app = express();
 app.use(express.json());
 
-// Kết nối MongoDB
-mongoose
-  .connect(process.env.MONGODB_URI)
-  .then(() => console.log('✅ Kết nối MongoDB thành công!'))
-  .catch((err) => console.error('❌ Lỗi kết nối MongoDB:', err));
+// Đăng ký các Routes
+app.use('/api/sensors', require('./routes/sensors'));
+app.use('/api/devices', require('./routes/devices'));
 
-// Route cơ bản
 app.get('/', (req, res) => {
-  res.send('Server Express đang hoạt động!');
+  res.send('Smart Home Express API đang hoạt động!');
 });
 
-// Khởi chạy Server
-app.listen(PORT, () => {
-  console.log(`🚀 Server đang chạy tại http://localhost:${PORT}`);
-});
+const PORT = process.env.PORT || 5000;
+
+mongoose.connect(process.env.MONGODB_URI)
+  .then(() => {
+    console.log('✅ Kết nối MongoDB thành công!');
+    app.listen(PORT, () => {
+      console.log(`🚀 Server đang chạy tại http://localhost:${PORT}`);
+    });
+  })
+  .catch((err) => {
+    console.error('❌ Lỗi kết nối MongoDB:', err.message);
+  });
