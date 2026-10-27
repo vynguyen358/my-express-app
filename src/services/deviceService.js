@@ -6,6 +6,7 @@ import { HttpError } from "../utils/httpError.js";
 import Place from "../models/Place.js";
 import { assertExists } from "../utils/refs.js";
 import { isOnline } from "../utils/online.js";
+import { clearAutomation } from "./automationService.js";
 
 // status / last_seen / offline_alert_id do hệ thống cập nhật, không sửa qua API
 const FIELDS = [
@@ -154,6 +155,7 @@ export async function updateDevice(id, data) {
 export async function deleteDevice(id) {
   const device = await getDevice(id);
   await device.deleteOne();
+  await clearAutomation(device._id);
 }
 
 // ---- Phía người dùng ----
@@ -175,7 +177,7 @@ export async function registerDevice(user, { registration_code, place_id, device
   const device = await Device.findOneAndUpdate(
     { registration_code: code, owner_id: null },
     { $set },
-    { new: true, runValidators: true }
+    { returnDocument: "after", runValidators: true }
   ).select("-registration_code");
   if (!device) {
     const exists = await Device.exists({ registration_code: code });
@@ -204,5 +206,7 @@ export async function unregisterDevice(id, actor) {
   if (!device.owner_id) throw new HttpError(400, "Thiết bị chưa được đăng ký");
   device.set({ owner_id: null, place_id: null, shared_with: [], registered_at: null, mode: "custom" });
   await device.save();
+  // Chủ mới không thừa hưởng quy tắc / lịch hẹn của chủ cũ
+  await clearAutomation(device._id);
   return device.toJSON({ transform: (_d, ret) => { delete ret.registration_code; return ret; } });
 }

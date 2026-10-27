@@ -284,6 +284,79 @@ const fullSpec = swaggerJsdoc({
             items: { type: "array", items: { $ref: "#/components/schemas/Command" } },
           },
         },
+        AutomationAction: {
+          type: "object",
+          required: ["mode"],
+          description: "Lệnh gửi khi kích hoạt (kiểm tra như POST /devices/{id}/commands)",
+          properties: {
+            component_model_id: { type: "string", description: "Id actuator của thiết bị. Dùng một trong hai: component_model_id hoặc model" },
+            model: { type: "string", example: "fan-dc", description: "Tên actuator" },
+            mode: { type: "string", enum: ["on", "off"] },
+            val: { type: "number", example: 70, description: "Mức khi bật; bỏ trống nếu tắt hoặc là công tắc" },
+          },
+        },
+        ThresholdRuleInput: {
+          type: "object",
+          required: ["operator", "threshold", "action"],
+          properties: {
+            name: { type: "string", example: "Nóng thì bật quạt", description: "Bỏ trống thì tự đặt" },
+            enabled: { type: "boolean", default: true },
+            sensor_model_id: { type: "string", description: "Id cảm biến của thiết bị. Dùng một trong hai: sensor_model_id hoặc sensor" },
+            sensor: { type: "string", example: "dht20-temp", description: "Tên cảm biến" },
+            operator: { type: "string", enum: [">", ">=", "<", "<="], example: ">=" },
+            threshold: { type: "number", example: 30 },
+            cooldown_seconds: { type: "number", default: 60, description: "Khoảng cách tối thiểu giữa hai lần kích hoạt" },
+            action: { $ref: "#/components/schemas/AutomationAction" },
+          },
+        },
+        ThresholdRule: {
+          type: "object",
+          properties: {
+            _id: { type: "string" },
+            device_id: { type: "string" },
+            name: { type: "string" },
+            enabled: { type: "boolean" },
+            sensor_model_id: { type: "string" },
+            operator: { type: "string", enum: [">", ">=", "<", "<="] },
+            threshold: { type: "number" },
+            action: {
+              type: "object",
+              properties: { component_model_id: { type: "string" }, mode: { type: "string", enum: ["on", "off"] }, val: { type: "number" } },
+            },
+            cooldown_seconds: { type: "number" },
+            last_state: { type: "boolean", description: "Điều kiện có đúng ở lần đo trước" },
+            last_triggered_at: { type: "string", format: "date-time", nullable: true },
+            created_at: { type: "string", format: "date-time" },
+          },
+        },
+        ScheduleInput: {
+          type: "object",
+          required: ["time", "action"],
+          properties: {
+            name: { type: "string", example: "Tắt quạt buổi sáng" },
+            enabled: { type: "boolean", default: true },
+            time: { type: "string", example: "07:30", description: "HH:mm, giờ địa phương" },
+            days: { type: "array", items: { type: "integer", minimum: 0, maximum: 6 }, example: [1, 2, 3, 4, 5], description: "0 = Chủ nhật … 6 = Thứ bảy; rỗng = mọi ngày" },
+            action: { $ref: "#/components/schemas/AutomationAction" },
+          },
+        },
+        Schedule: {
+          type: "object",
+          properties: {
+            _id: { type: "string" },
+            device_id: { type: "string" },
+            name: { type: "string" },
+            enabled: { type: "boolean" },
+            time: { type: "string", example: "07:30" },
+            days: { type: "array", items: { type: "integer" } },
+            action: {
+              type: "object",
+              properties: { component_model_id: { type: "string" }, mode: { type: "string", enum: ["on", "off"] }, val: { type: "number" } },
+            },
+            last_run_at: { type: "string", format: "date-time", nullable: true },
+            created_at: { type: "string", format: "date-time" },
+          },
+        },
         DeviceCreateInput: {
           type: "object",
           required: ["device_model_id"],
@@ -342,7 +415,7 @@ const fullSpec = swaggerJsdoc({
 });
 
 // Tách spec theo từng nhóm (tag) để Swagger UI hiển thị mỗi nhóm một trang
-export const swaggerGroups = ["Auth", "Users", "Places", "ComponentModels", "Types", "DeviceModels", "Devices", "Telemetry", "Commands", "Images"];
+export const swaggerGroups = ["Auth", "Users", "Places", "ComponentModels", "Types", "DeviceModels", "Devices", "Telemetry", "Commands", "Automation", "Images"];
 
 export function specForTag(tag) {
   const paths = {};
