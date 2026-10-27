@@ -41,9 +41,8 @@ function buildPayload(model, { mode, val }) {
   return { model: model.name, mode, val: level };
 }
 
-// Gửi lệnh điều khiển xuống bo: chủ thiết bị, người được chia sẻ, admin và developer
-export async function sendCommand(deviceId, body, user) {
-  const device = await getViewableDevice(deviceId, user);
+// Kiểm tra lệnh cho một thiết bị (không gửi): linh kiện phải là actuator có trong mẫu, mức hợp lệ
+export async function checkCommand(device, body) {
   const model = await findComponentModel(body);
   if (model.kind !== "actuator") throw new HttpError(400, "Chỉ điều khiển được thiết bị chấp hành (actuator)");
 
@@ -51,19 +50,30 @@ export async function sendCommand(deviceId, body, user) {
   if (!template?.components.some((c) => String(c) === String(model._id))) {
     throw new HttpError(400, "Thiết bị không có linh kiện này");
   }
+  return { model, payload: buildPayload(model, body) };
+}
 
-  const payload = buildPayload(model, body);
+// Gửi lệnh xuống bo và ghi nhật ký; dùng chung cho điều khiển tay, quy tắc tự động và hẹn giờ
+export async function issueCommand(device, body, { source = "dashboard", issuedBy = null, ruleId = null } = {}) {
+  const { model, payload } = await checkCommand(device, body);
   const topic = await publishCommand(device._id, payload);
 
   const command = await Command.create({
     device_id: device._id,
     component_model_id: model._id,
-    source: "dashboard",
+    source,
     payload: { mode: payload.mode, val: payload.val },
     topic,
-    issued_by: user._id,
+    issued_by: issuedBy,
+    rule_id: ruleId,
   });
   return { ...command.toJSON(), online: isOnline(device) };
+}
+
+// Gửi lệnh điều khiển xuống bo: chủ thiết bị, người được chia sẻ, admin và developer
+export async function sendCommand(deviceId, body, user) {
+  const device = await getViewableDevice(deviceId, user);
+  return issueCommand(device, body, { source: "dashboard", issuedBy: user._id });
 }
 
 // Nhật ký lệnh đã gửi tới thiết bị (mới nhất trước)

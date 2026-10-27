@@ -9,6 +9,7 @@ import deviceModelRoutes from "./deviceModelRoutes.js";
 import telemetryRoutes from "./telemetryRoutes.js";
 import imageRoutes from "./imageRoutes.js";
 import commandRoutes from "./commandRoutes.js";
+import automationRoutes from "./automationRoutes.js";
 import deviceRoutes from "./deviceRoutes.js";
 
 const router = Router();
@@ -23,8 +24,7 @@ router.use("/device-models", deviceModelRoutes);
 router.use("/uploads/images", imageRoutes);
 router.use("/devices", telemetryRoutes);
 router.use("/devices", commandRoutes);
+router.use("/devices", automationRoutes);
 router.use("/devices", deviceRoutes);
-// Thêm các nhóm route khác ở đây, ví dụ:
-// router.use("/threshold-rules", thresholdRuleRoutes);
 
 export default router;

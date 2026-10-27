@@ -14,6 +14,10 @@ export const env = {
   dbName: process.env.DB_NAME || "smarthome",
   jwtSecret: process.env.JWT_SECRET,
   jwtExpiresIn: process.env.JWT_EXPIRES_IN || "1d",
+  // Múi giờ dùng để chạy lịch hẹn giờ (giờ trong lịch là giờ địa phương)
+  scheduleTz: process.env.SCHEDULE_TZ || "Asia/Ho_Chi_Minh",
+  // Điều khiển tay thì tạm ngắt tự động hóa của thiết bị trong chừng này giây
+  autoPauseSeconds: Number(process.env.AUTO_PAUSE_SECONDS) || 10,
   // Adafruit IO tài khoản UPSTREAM (bo -> server). Thiếu user/key thì server bỏ qua kết nối MQTT.
   // Lưu ảnh trên S3. Key lấy từ AWS_ACCESS_KEY_ID / AWS_SECRET_ACCESS_KEY (SDK tự đọc từ môi trường).
   s3: {

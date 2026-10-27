@@ -5,6 +5,7 @@ import ComponentModel from "../models/ComponentModel.js";
 import DataUpstream from "../models/DataUpstream.js";
 import ControlUpstream, { CONTROL_MODES, CONTROL_SOURCES } from "../models/ControlUpstream.js";
 import { env } from "../config/env.js";
+import { evaluateRules, pauseAutomation, resetRules } from "./automationService.js";
 
 const log = (...args) => console.log("[mqtt]", ...args);
 
@@ -92,6 +93,23 @@ async function touchDevice(device, now) {
   await Device.updateOne({ _id: device._id }, { $set: { last_seen: now, status: 1 } }, { timestamps: false });
 }
 
+// Bo gửi kèm mã phiên `boot` (đổi mỗi lần khởi động). Mã mới = linh kiện vừa về 0,
+// nên quên trạng thái quy tắc để tự động kích hoạt lại ngay ở số đo đầu tiên.
+// Cập nhật có điều kiện: nhiều tin cùng phiên tới đồng thời chỉ đặt lại một lần.
+async function checkBoot(device, boot) {
+  if (typeof boot !== "string" || !boot || boot === device.boot_id) return;
+  const changed = await Device.updateOne(
+    { _id: device._id, boot_id: { $ne: boot } },
+    { $set: { boot_id: boot, auto_paused_until: null } },
+    { timestamps: false }
+  );
+  if (!changed.modifiedCount) return;
+  device.boot_id = boot;
+  device.auto_paused_until = null;
+  await resetRules(device._id);
+  log(`thiết bị ${device._id} vừa khởi động (phiên ${boot})`);
+}
+
 function toNumber(val) {
   if (val === null || val === "" || typeof val === "boolean") return NaN;
   return Number(val);
@@ -117,6 +135,7 @@ export async function handleData(feed, payload, now = new Date()) {
   const r = await resolve(feed, payload.deviceId);
   if (!r) return null;
   await touchDevice(r.device, now);
+  await checkBoot(r.device, payload.boot);
 
   const value = toNumber(payload.val);
   if (!Number.isFinite(value)) return reject(`data.${feed}`, `val '${payload.val}' không phải số`);
@@ -124,11 +143,16 @@ export async function handleData(feed, payload, now = new Date()) {
     return reject(`data.${feed}`, `val ${value} ngoài dải ${r.model.range.min}…${r.model.range.max}`);
   }
 
-  return DataUpstream.create({
+  const row = await DataUpstream.create({
     ts: now,
     meta: { deviceId: r.device._id, componentModelId: r.model._id },
     value,
   });
+  // Quy tắc tự động theo ngưỡng của cảm biến này (lỗi ở đây không làm mất số đo đã ghi)
+  if (r.model.kind === "sensor") {
+    await evaluateRules(r.device, r.model, value, now).catch((err) => log("lỗi quy tắc tự động:", err.message));
+  }
+  return row;
 }
 
 // ---- Hàm 2: ghi control_upstream (trạng thái thật của actuator) ----
@@ -150,11 +174,16 @@ export async function handleControl(feed, payload, now = new Date()) {
     return reject(`control.${feed}`, `val ${val} ngoài dải ${r.model.range.min}…${r.model.range.max}`);
   }
 
-  return ControlUpstream.create({
+  const row = await ControlUpstream.create({
     ts: now,
     meta: { deviceId: r.device._id, componentModelId: r.model._id },
     mode: payload.mode,
     val,
     source: payload.source,
   });
+  // Bấm nút A/B tại bo = điều khiển tay: tạm ngắt tự động
+  if (payload.source === "button") {
+    await pauseAutomation(r.device._id, now).catch((err) => log("lỗi ngắt tự động:", err.message));
+  }
+  return row;
 }

@@ -26,6 +26,10 @@ const deviceSchema = new mongoose.Schema(
     mode: { type: String, enum: DEVICE_MODES, default: "custom" },
     last_seen: { type: Date, default: null },
     offline_alert_id: { type: UUID, default: null },
+    // Mã phiên chạy firmware gần nhất; đổi mã = bo vừa khởi động lại (mọi linh kiện về 0)
+    boot_id: { type: String, default: null },
+    // Điều khiển tay (web hoặc nút trên bo) tạm ngắt tự động tới thời điểm này
+    auto_paused_until: { type: Date, default: null },
     order: { type: Number, default: 0 },
     // Tên model actuator mà nút A/B trên bo điều khiển; null = tắt nút
     buttons: { type: String, default: null },

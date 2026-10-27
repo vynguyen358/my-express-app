@@ -3,6 +3,7 @@ import { connectDB, disconnectDB } from "./config/db.js";
 import app from "./app.js";
 import { startMqtt, stopMqtt } from "./services/mqttService.js";
 import { stopDownstream } from "./services/downstreamService.js";
+import { startScheduler, stopScheduler } from "./services/automationService.js";
 
 async function main() {
   await connectDB();
@@ -10,11 +11,13 @@ async function main() {
     console.log(`Server chạy tại http://localhost:${env.port}  (${env.nodeEnv})`);
   });
   startMqtt();
+  startScheduler();
 
   // Tắt gọn khi nhấn Ctrl+C
   const shutdown = async () => {
     console.log("Đang tắt server...");
     server.close();
+    stopScheduler();
     await stopMqtt();
     await stopDownstream();
     await disconnectDB();
