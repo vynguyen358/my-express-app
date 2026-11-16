@@ -1,6 +1,7 @@
 import { Router } from "express";
 import * as ctrl from "../controllers/deviceController.js";
 import { authenticate, authorize } from "../middlewares/auth.js";
+import { staffDeviceScope } from "../utils/deviceAccess.js";
 
 const router = Router();
 
@@ -144,6 +145,35 @@ router.post("/", ctrl.create);
 
 /**
  * @openapi
+ * /devices/install:
+ *   post:
+ *     tags: [Devices]
+ *     summary: Lắp thiết bị cho khách tại nhà (kỹ thuật viên, admin)
+ *     description: Nhập mã in trên bo, chọn khách và vị trí có sẵn hoặc đặt tên phòng mới (tạo trong nhà của khách). Ghi lại người lắp đặt.
+ *     security: [{ bearerAuth: [] }]
+ *     requestBody:
+ *       required: true
+ *       content:
+ *         application/json:
+ *           schema:
+ *             type: object
+ *             required: [registration_code, customer_id]
+ *             properties:
+ *               registration_code: { type: string }
+ *               customer_id: { type: string }
+ *               place_id: { type: string, nullable: true }
+ *               new_room_name: { type: string, nullable: true }
+ *               device_name: { type: string, nullable: true }
+ *     responses:
+ *       201: { description: Đã lắp đặt }
+ *       400: { description: Thiếu thông tin / vị trí không thuộc khách }
+ *       404: { description: Sai mã }
+ *       409: { description: Thiết bị đã có chủ }
+ */
+router.post("/install", ctrl.install);
+
+/**
+ * @openapi
  * /devices/{id}:
  *   get:
  *     tags: [Devices]
@@ -185,7 +215,7 @@ router.post("/", ctrl.create);
  *       404: { description: Không tìm thấy }
  *   delete:
  *     tags: [Devices]
- *     summary: Xóa thiết bị (admin, developer)
+ *     summary: Xóa thiết bị (chỉ admin; kỹ thuật viên dùng thu hồi)
  *     security: [{ bearerAuth: [] }]
  *     parameters:
  *       - { in: path, name: id, required: true, schema: { type: string } }
@@ -206,9 +236,9 @@ router.post("/", ctrl.create);
  *       200: { description: "{ owner, place_path, rules, schedules }" }
  *       404: { description: Không tìm thấy }
  */
-router.get("/:id/owner-info", ctrl.ownerInfo);
-router.get("/:id", ctrl.get);
-router.patch("/:id", ctrl.update);
-router.delete("/:id", ctrl.remove);
+router.get("/:id/owner-info", staffDeviceScope, ctrl.ownerInfo);
+router.get("/:id", staffDeviceScope, ctrl.get);
+router.patch("/:id", staffDeviceScope, ctrl.update);
+router.delete("/:id", authorize("admin"), ctrl.remove);
 
 export default router;

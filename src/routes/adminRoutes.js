@@ -2,7 +2,7 @@ import { Router } from "express";
 import { authenticate, authorize } from "../middlewares/auth.js";
 import { overview } from "../services/adminService.js";
 import { listLogs, writeAudit } from "../services/auditService.js";
-import { listAllCommands } from "../services/staffService.js";
+import { listAllCommands, listCustomers, listCustomerPlaces } from "../services/staffService.js";
 import { readSettings, updateSettings, getSettings } from "../services/settingsService.js";
 import { sendTelegram } from "../services/alertService.js";
 import { HttpError } from "../utils/httpError.js";
@@ -63,7 +63,32 @@ router.get("/logs", authorize("admin"), async (req, res) => res.json(await listL
  *     responses:
  *       200: { description: "{ items, total, page, limit, filters: { devices } }" }
  */
-router.get("/commands", async (req, res) => res.json(await listAllCommands(req.query)));
+router.get("/commands", async (req, res) => res.json(await listAllCommands(req.query, req.user)));
+
+/**
+ * @openapi
+ * /admin/customers:
+ *   get:
+ *     tags: [Admin]
+ *     summary: Khách hàng (role user) kèm liên hệ và số thiết bị (admin, kỹ thuật viên)
+ *     description: Kỹ thuật viên không nhập từ khóa thì chỉ thấy khách mình đã lắp thiết bị; có từ khóa thì tìm mọi khách.
+ *     security: [{ bearerAuth: [] }]
+ *     parameters:
+ *       - { in: query, name: search, schema: { type: string } }
+ *     responses:
+ *       200: { description: "{ items: [{ _id, username, full_name, email, phone, address, device_count, installed_by_me }] }" }
+ * /admin/customers/{id}/places:
+ *   get:
+ *     tags: [Admin]
+ *     summary: Vị trí của một khách hàng, kèm đường dẫn (admin, kỹ thuật viên)
+ *     security: [{ bearerAuth: [] }]
+ *     parameters:
+ *       - { in: path, name: id, required: true, schema: { type: string } }
+ *     responses:
+ *       200: { description: "[{ _id, name, type, path }]" }
+ */
+router.get("/customers", async (req, res) => res.json(await listCustomers(req.query, req.user)));
+router.get("/customers/:id/places", async (req, res) => res.json(await listCustomerPlaces(req.params.id)));
 
 /**
  * @openapi

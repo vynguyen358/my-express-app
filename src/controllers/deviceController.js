@@ -1,9 +1,11 @@
 import * as devices from "../services/deviceService.js";
-import { getDeviceOwnerInfo } from "../services/staffService.js";
+import { getDeviceOwnerInfo, installDevice } from "../services/staffService.js";
+
+export const install = async (req, res) => res.status(201).json(await installDevice(req.user, req.body));
 
 export const ownerInfo = async (req, res) => res.json(await getDeviceOwnerInfo(req.params.id));
 
-export const list = async (req, res) => res.json(await devices.listDevices(req.query));
+export const list = async (req, res) => res.json(await devices.listDevices(req.query, req.user));
 
 export const get = async (req, res) => res.json(await devices.getDeviceDetail(req.params.id));
 

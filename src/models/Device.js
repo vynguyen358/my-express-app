@@ -36,6 +36,9 @@ const deviceSchema = new mongoose.Schema(
     // Mã in trên bo để user đăng ký; thiết bị cũ không có
     registration_code: { type: String, unique: true, sparse: true },
     registered_at: { type: Date, default: null },
+    // Kỹ thuật viên (role developer) lắp đặt thiết bị tại nhà khách; null = khách tự đăng ký / thiết bị cũ
+    installed_by: { type: UUID, default: null, index: true },
+    installed_at: { type: Date, default: null },
   },
   {
     collection: "devices",

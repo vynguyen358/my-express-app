@@ -9,6 +9,7 @@ import { isOnline, ONLINE_TIMEOUT_MS } from "../utils/online.js";
 import User from "../models/User.js";
 import DeviceType from "../models/DeviceType.js";
 import { clearAutomation } from "./automationService.js";
+import { technicianCanSee, technicianFilter } from "../utils/deviceAccess.js";
 
 // status / last_seen / offline_alert_id do hệ thống cập nhật, không sửa qua API
 const FIELDS = [
@@ -69,6 +70,15 @@ export async function getDeviceDetail(id) {
   return { ...device.toJSON(), components };
 }
 
+// Kỹ thuật viên chỉ thấy vị trí của các thiết bị mình lắp (và các vị trí cha của chúng) trong bộ lọc
+async function visiblePlaces(places, actor) {
+  if (actor?.role !== "developer") return places;
+  const ids = await Device.distinct("place_id", { installed_by: actor._id, place_id: { $ne: null } });
+  const keep = new Set(ids.map(String));
+  for (const p of places) if (keep.has(String(p._id))) p.ancestors.forEach((a) => keep.add(String(a)));
+  return places.filter((p) => keep.has(String(p._id)));
+}
+
 export async function listDevices({
   page = 1,
   limit = 20,
@@ -80,10 +90,11 @@ export async function listDevices({
   status,
   mode,
   search,
-}) {
+}, actor = null) {
   page = Math.max(1, Number(page) || 1);
   limit = Math.min(100, Math.max(1, Number(limit) || 20));
   const and = [];
+  if (actor?.role === "developer") and.push(technicianFilter(actor));
   if (device_model_id) and.push({ device_model_id });
   if (type_id) and.push({ type_id });
   if (place_id) {
@@ -122,7 +133,7 @@ export async function listDevices({
 
   // Thông tin hiển thị kèm theo: chủ sở hữu, đường dẫn vị trí, tên mẫu / loại, online
   const [owners, models] = await Promise.all([
-    User.find({ _id: { $in: rows.map((d) => d.owner_id).filter(Boolean) } }, { full_name: 1, username: 1 }),
+    User.find({ _id: { $in: rows.flatMap((d) => [d.owner_id, d.installed_by]).filter(Boolean) } }, { full_name: 1, username: 1 }),
     DeviceModel.find({ _id: { $in: rows.map((d) => d.device_model_id).filter(Boolean) } }, { name: 1 }),
   ]);
   const ownerBy = new Map(owners.map((u) => [String(u._id), u]));
@@ -142,6 +153,7 @@ export async function listDevices({
       online: isOnline(d, now),
       owner_name: owner?.full_name ?? null,
       owner_username: owner?.username ?? null,
+      installed_by_name: d.installed_by ? ownerBy.get(String(d.installed_by))?.full_name ?? "Kỹ thuật viên" : null,
       place_path: d.place_id ? pathOf(d.place_id) : null,
       model_name: modelBy.get(String(d.device_model_id)) ?? null,
       type_name: typeBy.get(String(d.type_id)) ?? null,
@@ -154,7 +166,7 @@ export async function listDevices({
     limit,
     filters: {
       types: types.map((t) => ({ id: String(t._id), name: t.name })),
-      places: places.map((p) => ({ id: String(p._id), name: pathOf(p._id) })),
+      places: (await visiblePlaces(places, actor)).map((p) => ({ id: String(p._id), name: pathOf(p._id) })),
     },
   };
 }
@@ -255,13 +267,13 @@ export async function listMyDevices(user) {
 // Gỡ đăng ký: thiết bị về trạng thái chưa có chủ, mã cũ dùng lại được
 export async function unregisterDevice(id, actor) {
   const device = await getDevice(id);
-  const privileged = actor.role === "admin" || actor.role === "developer";
+  const privileged = actor.role === "admin" || (actor.role === "developer" && technicianCanSee(device, actor));
   if (!privileged && String(device.owner_id) !== String(actor._id)) {
-    throw new HttpError(403, "Chỉ chủ sở hữu mới được gỡ đăng ký");
+    throw new HttpError(403, actor.role === "developer" ? "Chỉ thu hồi được thiết bị do bạn lắp đặt" : "Chỉ chủ sở hữu mới được gỡ đăng ký");
   }
   if (!device.registration_code) throw new HttpError(400, "Thiết bị cũ không có mã đăng ký nên không gỡ được");
   if (!device.owner_id) throw new HttpError(400, "Thiết bị chưa được đăng ký");
-  device.set({ owner_id: null, place_id: null, shared_with: [], registered_at: null, mode: "custom" });
+  device.set({ owner_id: null, place_id: null, shared_with: [], registered_at: null, installed_by: null, installed_at: null, mode: "custom" });
   await device.save();
   // Chủ mới không thừa hưởng quy tắc / lịch hẹn của chủ cũ
   await clearAutomation(device._id);
