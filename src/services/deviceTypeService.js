@@ -1,5 +1,6 @@
 import mongoose from "mongoose";
 import DeviceType from "../models/DeviceType.js";
+import DeviceModel from "../models/DeviceModel.js";
 import { HttpError } from "../utils/httpError.js";
 
 const FIELDS = ["name", "url_img"];
@@ -36,5 +37,8 @@ export async function deleteType(id) {
     .collection("devices")
     .countDocuments({ type_id: new mongoose.mongo.UUID(String(type._id)) });
   if (used > 0) throw new HttpError(409, `Loại thiết bị đang được dùng bởi ${used} thiết bị`);
+  // Không xóa khi còn mẫu thiết bị thuộc loại này (tránh mẫu mồ côi)
+  const models = await DeviceModel.countDocuments({ type_id: type._id });
+  if (models > 0) throw new HttpError(409, `Loại thiết bị đang được dùng bởi ${models} mẫu thiết bị`);
   await type.deleteOne();
 }
