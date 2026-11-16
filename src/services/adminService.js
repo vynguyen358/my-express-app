@@ -11,7 +11,7 @@ import { toUuid } from "../utils/refs.js";
 // _id trong kết quả aggregate là Binary UUID → chuỗi UUID
 const idStr = (x) => (typeof x?.toUUID === "function" ? x.toUUID().toHexString() : String(x));
 
-// Số liệu tổng quan toàn hệ thống cho trang Admin / Developer (GET /admin/overview)
+// Số liệu tổng quan cho trang Admin (toàn hệ thống) / Kỹ thuật viên (chỉ thiết bị mình đã lắp) – GET /admin/overview
 
 const HOUR = 60 * 60 * 1000;
 const DAY = 24 * HOUR;
@@ -36,21 +36,28 @@ async function perHour(Model, timeField, since, extraMatch = {}) {
   return new Map(rows.map((r) => [r._id, r.n]));
 }
 
-export async function overview(now = Date.now()) {
+export async function overview(actor = null, now = Date.now()) {
   const since12h = now - 12 * HOUR;
   const todayStart = vnDayStart(now);
   const weekStart = vnDayStart(now, 6);
 
-  const [users, devices, places, alertsToday, activeAlerts, commands24h, outByHour, inByHour, weekAlerts, sensorModels] = await Promise.all([
-    User.find({ is_deleted: false }, { full_name: 1 }),
-    Device.find({}),
+  // Kỹ thuật viên: mọi số liệu chỉ tính trên thiết bị do mình lắp đặt
+  const technician = actor?.role === "developer";
+  const devices = await Device.find(technician ? { installed_by: actor._id } : {});
+  const ids = devices.map((d) => d._id);
+  const uuids = ids.map((id) => toUuid(id));
+  const alertScope = technician ? { $or: [{ device_id: { $in: ids } }, { device_ids: { $in: ids } }] } : {};
+  const commandScope = technician ? { device_id: { $in: ids } } : {};
+
+  const [users, places, alertsToday, activeAlerts, commands24h, outByHour, inByHour, weekAlerts, sensorModels] = await Promise.all([
+    User.find(technician ? { _id: { $in: devices.map((d) => d.owner_id).filter(Boolean) } } : { is_deleted: false }, { full_name: 1 }),
     Place.find({}, { name: 1 }),
-    Alert.countDocuments({ triggered_at: { $gte: new Date(todayStart) } }),
-    Alert.find({ status: "active" }).sort({ triggered_at: -1 }).limit(20),
-    Command.countDocuments({ sent_at: { $gte: new Date(now - DAY) } }),
-    perHour(Command, "sent_at", since12h),
-    perHour(DataUpstream, "ts", since12h),
-    Alert.find({ triggered_at: { $gte: new Date(weekStart) } }, { triggered_at: 1, status: 1 }),
+    Alert.countDocuments({ ...alertScope, triggered_at: { $gte: new Date(todayStart) } }),
+    Alert.find({ ...alertScope, status: "active" }).sort({ triggered_at: -1 }).limit(20),
+    Command.countDocuments({ ...commandScope, sent_at: { $gte: new Date(now - DAY) } }),
+    perHour(Command, "sent_at", since12h, technician ? { device_id: { $in: uuids } } : {}),
+    perHour(DataUpstream, "ts", since12h, technician ? { "meta.deviceId": { $in: uuids } } : {}),
+    Alert.find({ ...alertScope, triggered_at: { $gte: new Date(weekStart) } }, { triggered_at: 1, status: 1 }),
     ComponentModel.find({ kind: "sensor" }),
   ]);
 
@@ -63,7 +70,7 @@ export async function overview(now = Date.now()) {
   // Trung bình số đo mới nhất (trong 1 phút) của cảm biến trên các bo đang online
   const sensorIds = sensorModels.map((m) => toUuid(m._id));
   const latest = await DataUpstream.aggregate([
-    { $match: { ts: { $gte: new Date(now - ONLINE_TIMEOUT_MS) }, "meta.componentModelId": { $in: sensorIds } } },
+    { $match: { ts: { $gte: new Date(now - ONLINE_TIMEOUT_MS) }, "meta.componentModelId": { $in: sensorIds }, ...(technician ? { "meta.deviceId": { $in: uuids } } : {}) } },
     { $sort: { ts: -1 } },
     { $group: { _id: { d: "$meta.deviceId", m: "$meta.componentModelId" }, value: { $first: "$value" } } },
   ]);
@@ -106,7 +113,10 @@ export async function overview(now = Date.now()) {
 
   const hours = Array.from({ length: 12 }, (_, i) => i);
   return {
+    scope: technician ? "technician" : "system",
+    // Kỹ thuật viên: users = số khách hàng có thiết bị do mình lắp
     users: { total: users.length, active: users.length },
+    commands24h,
     devices: {
       total: devices.length,
       online: online.length,
@@ -115,7 +125,8 @@ export async function overview(now = Date.now()) {
     },
     sensors: [...groups.values()].map(({ total, count, ...g }) => ({ ...g, average: Math.round((total / count) * 10) / 10, count })),
     alertsToday,
-    server: {
+    // Sức khỏe máy chủ là thông tin hệ thống: chỉ admin
+    server: technician ? null : {
       healthy: true,
       // Backend chưa đo độ trễ / lỗi từng lệnh (bo không xác nhận riêng từng lệnh)
       avgLatencyMs: null,
