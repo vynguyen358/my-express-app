@@ -24,6 +24,19 @@ async function checkEmail(email, selfId = null) {
   return e;
 }
 
+// Số điện thoại: 8–15 chữ số, cho phép +, khoảng trắng, dấu chấm, gạch ngang
+const PHONE_RE = /^\+?[0-9 .-]{8,20}$/;
+function checkPhone(phone) {
+  if (phone === undefined) return undefined;
+  if (phone === null || String(phone).trim() === "") return null;
+  const p = String(phone).trim();
+  const digits = p.replace(/\D/g, "");
+  if (!PHONE_RE.test(p) || digits.length < 8 || digits.length > 15)
+    throw new HttpError(400, "Số điện thoại không hợp lệ", { fields: { phone: "Số điện thoại không hợp lệ" } });
+  return p;
+}
+const cleanText = (v) => (v === undefined ? undefined : v === null || String(v).trim() === "" ? null : String(v).trim());
+
 // status: active / locked; kèm số thiết bị mỗi người sở hữu
 export async function listUsers({ page = 1, limit = 20, search, role, status }) {
   page = Math.max(1, Number(page) || 1);
@@ -34,7 +47,7 @@ export async function listUsers({ page = 1, limit = 20, search, role, status }) 
   if (status === "locked") filter.is_active = false;
   if (search) {
     const re = new RegExp(String(search).replace(/[.*+?^${}()|[\]\\]/g, "\\$&"), "i");
-    filter.$or = [{ username: re }, { full_name: re }, { email: re }];
+    filter.$or = [{ username: re }, { full_name: re }, { email: re }, { phone: re }];
   }
   const [rows, total] = await Promise.all([
     User.find(filter)
@@ -52,7 +65,7 @@ export async function listUsers({ page = 1, limit = 20, search, role, status }) 
   return { items, total, page, limit };
 }
 
-export async function createUser({ username, password, full_name, telegram_chat_id, role, email }) {
+export async function createUser({ username, password, full_name, telegram_chat_id, role, email, phone, address }) {
   if (await User.exists({ username })) throw new HttpError(409, "Username đã tồn tại");
   return User.create({
     username,
@@ -60,6 +73,8 @@ export async function createUser({ username, password, full_name, telegram_chat_
     telegram_chat_id,
     role,
     email: await checkEmail(email),
+    phone: checkPhone(phone) ?? null,
+    address: cleanText(address) ?? null,
     password: await hashPassword(password),
   });
 }
@@ -71,6 +86,8 @@ export async function updateUser(id, data, { allowRole, selfId = null }) {
     if (data[k] !== undefined) user[k] = data[k];
   }
   if (data.email !== undefined) user.email = await checkEmail(data.email, user._id);
+  if (data.phone !== undefined) user.phone = checkPhone(data.phone);
+  if (data.address !== undefined) user.address = cleanText(data.address);
   if (allowRole && data.role !== undefined) user.role = data.role;
   if (allowRole && data.is_active !== undefined) {
     if (selfId && String(selfId) === String(user._id) && data.is_active === false) throw new HttpError(400, "Không thể tự khóa chính mình");

@@ -2,6 +2,7 @@ import { Router } from "express";
 import { authenticate, authorize } from "../middlewares/auth.js";
 import { overview } from "../services/adminService.js";
 import { listLogs, writeAudit } from "../services/auditService.js";
+import { listAllCommands } from "../services/staffService.js";
 import { readSettings, updateSettings, getSettings } from "../services/settingsService.js";
 import { sendTelegram } from "../services/alertService.js";
 import { HttpError } from "../utils/httpError.js";
@@ -42,7 +43,27 @@ router.get("/overview", async (req, res) => res.json(await overview()));
  *     responses:
  *       200: { description: "{ items, total, page, limit, filters: { users, devices } }" }
  */
-router.get("/logs", async (req, res) => res.json(await listLogs(req.query)));
+router.get("/logs", authorize("admin"), async (req, res) => res.json(await listLogs(req.query)));
+
+/**
+ * @openapi
+ * /admin/commands:
+ *   get:
+ *     tags: [Admin]
+ *     summary: Lịch sử lệnh của mọi thiết bị đã tạo (admin, developer)
+ *     security: [{ bearerAuth: [] }]
+ *     parameters:
+ *       - { in: query, name: device_id, schema: { type: string } }
+ *       - { in: query, name: source, schema: { type: string, enum: [dashboard, automation, schedule, voice, button] } }
+ *       - { in: query, name: from, schema: { type: string, format: date-time } }
+ *       - { in: query, name: to, schema: { type: string, format: date-time } }
+ *       - { in: query, name: search, schema: { type: string }, description: Tên thiết bị hoặc người phát lệnh }
+ *       - { in: query, name: page, schema: { type: integer, default: 1 } }
+ *       - { in: query, name: limit, schema: { type: integer, default: 20, maximum: 100 } }
+ *     responses:
+ *       200: { description: "{ items, total, page, limit, filters: { devices } }" }
+ */
+router.get("/commands", async (req, res) => res.json(await listAllCommands(req.query)));
 
 /**
  * @openapi

@@ -131,6 +131,9 @@ router.patch(
  *             properties:
  *               full_name: { type: string }
  *               telegram_chat_id: { type: string, nullable: true }
+ *               email: { type: string, nullable: true }
+ *               phone: { type: string, nullable: true }
+ *               address: { type: string, nullable: true, description: Địa chỉ nhà }
  *               role: { type: string, enum: [admin, user, developer] }
  *     responses:
  *       200:

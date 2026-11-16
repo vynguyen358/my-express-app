@@ -12,6 +12,9 @@ const userSchema = new mongoose.Schema(
     full_name: { type: String, required: true, trim: true },
     telegram_chat_id: { type: String, default: null },
     email: { type: String, default: null, trim: true, lowercase: true },
+    // Liên hệ của khách hàng: kỹ thuật viên dùng khi lắp đặt / bảo trì thiết bị
+    phone: { type: String, default: null, trim: true },
+    address: { type: String, default: null, trim: true },
     // false = admin khóa tài khoản (không đăng nhập được)
     is_active: { type: Boolean, default: true },
     role: { type: String, enum: USER_ROLES, default: 'user' },

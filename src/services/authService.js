@@ -14,13 +14,15 @@ export function signAccessToken(user) {
   });
 }
 
-export async function register({ username, password, full_name, telegram_chat_id }) {
+export async function register({ username, password, full_name, telegram_chat_id, phone, address }) {
   if (await User.exists({ username })) throw new HttpError(409, "Username đã tồn tại");
   const user = await User.create({
     username,
     full_name,
     telegram_chat_id,
     role: "user", // đăng ký công khai luôn là role user
+    phone: phone ? String(phone).trim() : null,
+    address: address ? String(address).trim() : null,
     password: await hashPassword(password),
   });
   return { accessToken: signAccessToken(user), user };

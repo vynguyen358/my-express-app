@@ -193,6 +193,20 @@ router.post("/", ctrl.create);
  *       204: { description: Đã xóa }
  *       404: { description: Không tìm thấy }
  */
+/**
+ * @openapi
+ * /devices/{id}/owner-info:
+ *   get:
+ *     tags: [Devices]
+ *     summary: Chủ sở hữu (tên, email, số điện thoại, địa chỉ) và quy tắc tự động, lịch hẹn của thiết bị (admin, developer)
+ *     security: [{ bearerAuth: [] }]
+ *     parameters:
+ *       - { in: path, name: id, required: true, schema: { type: string } }
+ *     responses:
+ *       200: { description: "{ owner, place_path, rules, schedules }" }
+ *       404: { description: Không tìm thấy }
+ */
+router.get("/:id/owner-info", ctrl.ownerInfo);
 router.get("/:id", ctrl.get);
 router.patch("/:id", ctrl.update);
 router.delete("/:id", ctrl.remove);

@@ -1,4 +1,7 @@
 import * as devices from "../services/deviceService.js";
+import { getDeviceOwnerInfo } from "../services/staffService.js";
+
+export const ownerInfo = async (req, res) => res.json(await getDeviceOwnerInfo(req.params.id));
 
 export const list = async (req, res) => res.json(await devices.listDevices(req.query));
 
