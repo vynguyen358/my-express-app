@@ -6,6 +6,7 @@ import User from "../models/User.js";
 import AlertRule, { ALERT_CHANNELS } from "../models/AlertRule.js";
 import Alert from "../models/Alert.js";
 import { HttpError } from "../utils/httpError.js";
+import { toUuid } from "../utils/refs.js";
 import { getViewableDevice } from "../utils/deviceAccess.js";
 import { isOnline } from "../utils/online.js";
 import { checkCommand, issueCommand } from "./commandService.js";
@@ -352,10 +353,11 @@ const ackName = async (a) => {
 
 export async function listAlerts(user, { place_id, metric, severity, status, from, to, page = 1, limit = 10 } = {}) {
   const ids = await myDeviceIds(user);
-  const filter = { device_ids: { $in: ids } };
+  // aggregate không tự đổi chuỗi sang UUID như find() → đổi tay
+  const filter = { device_ids: { $in: ids.map((id) => toUuid(id)) } };
   if (place_id) {
-    const places = await Place.find({ $or: [{ _id: place_id }, { ancestors: place_id }] }, { _id: 1 });
-    filter.place_id = { $in: places.map((p) => p._id) };
+    const places = await Place.find({ $or: [{ _id: toUuid(place_id, "place_id") }, { ancestors: toUuid(place_id, "place_id") }] }, { _id: 1 });
+    filter.place_id = { $in: places.map((p) => toUuid(p._id)) };
   }
   if (metric) filter.metric = String(metric);
   if (severity) filter.severity = String(severity);
@@ -377,7 +379,7 @@ export async function listAlerts(user, { place_id, metric, severity, status, fro
       { $limit: limit },
       { $project: { _open: 0 } },
     ]),
-    Alert.countDocuments(filter),
+    Alert.collection.countDocuments(filter),
   ]);
   return { items: rows.map((r) => Alert.hydrate(r).toJSON()), total, page, limit };
 }

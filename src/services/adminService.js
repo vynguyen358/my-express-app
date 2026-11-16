@@ -6,6 +6,10 @@ import Command from "../models/Command.js";
 import DataUpstream from "../models/DataUpstream.js";
 import Alert from "../models/Alert.js";
 import { isOnline, ONLINE_TIMEOUT_MS } from "../utils/online.js";
+import { toUuid } from "../utils/refs.js";
+
+// _id trong kết quả aggregate là Binary UUID → chuỗi UUID
+const idStr = (x) => (typeof x?.toUUID === "function" ? x.toUUID().toHexString() : String(x));
 
 // Số liệu tổng quan toàn hệ thống cho trang Admin / Developer (GET /admin/overview)
 
@@ -57,7 +61,7 @@ export async function overview(now = Date.now()) {
   const online = registered.filter((d) => isOnline(d, now));
 
   // Trung bình số đo mới nhất (trong 1 phút) của cảm biến trên các bo đang online
-  const sensorIds = sensorModels.map((m) => m._id);
+  const sensorIds = sensorModels.map((m) => toUuid(m._id));
   const latest = await DataUpstream.aggregate([
     { $match: { ts: { $gte: new Date(now - ONLINE_TIMEOUT_MS) }, "meta.componentModelId": { $in: sensorIds } } },
     { $sort: { ts: -1 } },
@@ -66,7 +70,7 @@ export async function overview(now = Date.now()) {
   const modelBy = new Map(sensorModels.map((m) => [String(m._id), m]));
   const groups = new Map();
   for (const r of latest) {
-    const m = modelBy.get(String(r._id.m));
+    const m = modelBy.get(idStr(r._id.m));
     if (!m) continue;
     const g = groups.get(m.metric) ?? { metric: m.metric, label: m.label || m.name, unit: m.unit, total: 0, count: 0 };
     g.total += r.value;
