@@ -11,6 +11,9 @@ const userSchema = new mongoose.Schema(
     password: { type: String, required: true, select: false },
     full_name: { type: String, required: true, trim: true },
     telegram_chat_id: { type: String, default: null },
+    email: { type: String, default: null, trim: true, lowercase: true },
+    // false = admin khóa tài khoản (không đăng nhập được)
+    is_active: { type: Boolean, default: true },
     role: { type: String, enum: USER_ROLES, default: 'user' },
     is_deleted: { type: Boolean, default: false },
   },

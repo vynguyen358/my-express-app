@@ -11,6 +11,7 @@ import { getViewableDevice } from "../utils/deviceAccess.js";
 import { isOnline } from "../utils/online.js";
 import { checkCommand, issueCommand } from "./commandService.js";
 import { env } from "../config/env.js";
+import { getSettings } from "./settingsService.js";
 
 // Ngưỡng cảnh báo (alert_rules) và cảnh báo (alerts).
 // - Số đo ngoài [min, max] liên tiếp BREACH_COUNT lần → mở cảnh báo, gửi qua các kênh của quy tắc.
@@ -209,7 +210,7 @@ export async function clearAlertRules(deviceId) {
 
 // ---- Gửi thông báo ----
 
-async function sendTelegram(chatId, text) {
+export async function sendTelegram(chatId, text) {
   if (!env.telegramBotToken) return { status: "failed", last_error: "Server chưa cấu hình TELEGRAM_BOT_TOKEN" };
   if (!chatId) return { status: "failed", last_error: "Chủ thiết bị chưa khai báo Telegram chat ID" };
   try {
@@ -227,7 +228,7 @@ async function sendTelegram(chatId, text) {
 }
 
 // Kênh tại chỗ: bật đèn LED (model "led", bật = sáng đỏ) trên một bo đang online của chủ nhà
-async function lightLamp(ownerId, rule) {
+async function lightLamp(ownerId, ruleId) {
   const lamp = await ComponentModel.findOne({ name: "led" });
   if (!lamp) return { status: "failed", last_error: "Hệ thống chưa có linh kiện 'led'" };
   const models = await DeviceModel.find({ components: lamp._id }, { _id: 1 });
@@ -235,24 +236,32 @@ async function lightLamp(ownerId, rule) {
   const target = devices.find((d) => isOnline(d));
   if (!target) return { status: "failed", last_error: "Không có bo nào có đèn LED đang online" };
   try {
-    await issueCommand(target, { componentModelId: lamp._id, mode: "on" }, { source: "automation", ruleId: rule._id });
+    await issueCommand(target, { componentModelId: lamp._id, mode: "on" }, { source: "automation", ruleId });
     return { status: "sent", sent_at: new Date() };
   } catch (err) {
     return { status: "failed", last_error: err.message };
   }
 }
 
-async function deliver(rule, owner, text) {
+// cooldown: cảnh báo cùng loại vừa đóng gần đây → chỉ hiện trên dashboard, không gửi lại Telegram / đèn
+async function deliver(channels, owner, text, { ruleId = null, cooldown = false } = {}) {
   const out = [];
-  for (const channel of rule.channels) {
+  for (const channel of channels) {
     let r;
     if (channel === "dashboard") r = { status: "sent", sent_at: new Date() };
+    else if (cooldown) r = { status: "skipped", attempts: 0, last_error: "Trong thời gian chờ sau cảnh báo trước" };
     else if (channel === "telegram") r = await sendTelegram(owner?.telegram_chat_id, text);
-    else r = await lightLamp(owner?._id, rule);
+    else r = await lightLamp(owner?._id, ruleId);
     out.push({ channel, attempts: 1, sent_at: null, last_error: null, ...r });
   }
   return out;
 }
+
+const inCooldown = async (lastResolvedAt, now) => {
+  if (!lastResolvedAt) return false;
+  const { alert_cooldown_minutes } = await getSettings();
+  return now.getTime() - new Date(lastResolvedAt).getTime() < alert_cooldown_minutes * 60000;
+};
 
 async function closeAlert(alertId, reason) {
   await Alert.updateOne(
@@ -318,7 +327,10 @@ export async function evaluateAlertRules(device, sensorModel, value, now = new D
         });
         rule.state.alert_id = open._id;
         log(message);
-        open.deliveries = await deliver(rule, owner, `⚠️ ${message}`);
+        open.deliveries = await deliver(rule.channels, owner, `⚠️ ${message}`, {
+          ruleId: rule._id,
+          cooldown: await inCooldown(rule.state.last_resolved_at, now),
+        });
         await open.save();
       }
       if (rule.auto_action?.enabled && !rule.state.auto_active) {
@@ -340,6 +352,96 @@ export async function evaluateAlertRules(device, sensorModel, value, now = new D
     }
     await AlertRule.updateOne({ _id: rule._id }, { $set: { state: rule.state } }, { timestamps: false });
   }
+}
+
+// ---- Ngưỡng chung trong Cấu hình hệ thống (admin đặt), áp cho mọi thiết bị đã có chủ ----
+
+const systemState = new Map(); // `${deviceId}:${metric}` → { count, last_resolved_at }
+
+export async function evaluateSystemRules(device, sensorModel, value, now = new Date()) {
+  if (!device.owner_id) return;
+  const { alert_rules } = await getSettings();
+  const rule = alert_rules.find((r) => r.metric === sensorModel.metric && (r.min !== null || r.max !== null));
+  if (!rule) return;
+  const key = `${device._id}:${sensorModel.metric}`;
+  const st = systemState.get(key) ?? { count: 0, last_resolved_at: null };
+  systemState.set(key, st);
+  const open = await Alert.findOne({ system_rule: true, device_id: device._id, metric: sensorModel.metric, status: { $ne: "resolved" } });
+  const breached = rule.min !== null && value < rule.min ? "min" : rule.max !== null && value > rule.max ? "max" : null;
+  const h = (sensorModel.range.max - sensorModel.range.min) * HYSTERESIS_RATIO;
+
+  if (breached) {
+    st.count += 1;
+    if (open) {
+      open.value = value;
+      open.worst_value = breached === "max" ? Math.max(open.worst_value ?? value, value) : Math.min(open.worst_value ?? value, value);
+      await open.save();
+    } else if (st.count >= BREACH_COUNT) {
+      const [owner, place] = await Promise.all([User.findById(device.owner_id), device.place_id ? Place.findById(device.place_id) : null]);
+      const limit = breached === "max" ? rule.max : rule.min;
+      const label = (sensorModel.label || sensorModel.name).toLowerCase();
+      const message = `${place?.name || device.device_name}: ${label} ${value} ${sensorModel.unit} ${breached === "max" ? "vượt ngưỡng trên" : "dưới ngưỡng dưới"} ${limit} ${sensorModel.unit} (ngưỡng chung)`;
+      const alert = await Alert.create({
+        owner_id: device.owner_id,
+        system_rule: true,
+        place_id: device.place_id,
+        device_ids: [device._id],
+        device_id: device._id,
+        sensor_model_id: sensorModel._id,
+        metric: sensorModel.metric,
+        value,
+        worst_value: value,
+        threshold: { min: rule.min, max: rule.max, breached },
+        severity: rule.severity,
+        message,
+        triggered_at: now,
+      });
+      log(message);
+      alert.deliveries = await deliver(rule.channels, owner, `⚠️ ${message}`, { cooldown: await inCooldown(st.last_resolved_at, now) });
+      await alert.save();
+    }
+  } else {
+    st.count = 0;
+    const safe = open && (open.threshold.breached === "max" ? rule.max === null || value <= rule.max - h : rule.min === null || value >= rule.min + h);
+    if (safe) {
+      await closeAlert(open._id, "Giá trị đã trở lại an toàn");
+      st.last_resolved_at = now;
+    }
+  }
+}
+
+// ---- Nhắc lại cảnh báo chưa ai xác nhận (Telegram), chạy mỗi phút ----
+
+export async function remindOpenAlerts(now = new Date()) {
+  const { remind_after_minutes } = await getSettings();
+  const due = new Date(now.getTime() - remind_after_minutes * 60000);
+  const alerts = await Alert.find({
+    status: "active",
+    "deliveries.channel": "telegram",
+    $or: [{ reminded_at: null, triggered_at: { $lte: due } }, { reminded_at: { $lte: due } }],
+  }).limit(50);
+  for (const a of alerts) {
+    const owner = await User.findById(a.owner_id);
+    const r = await sendTelegram(owner?.telegram_chat_id, `🔔 Nhắc lại: ${a.message} (chưa ai xác nhận)`);
+    a.reminded_at = now;
+    const d = a.deliveries.find((x) => x.channel === "telegram");
+    if (d) {
+      d.attempts += 1;
+      if (r.status === "sent") d.sent_at = now;
+      else d.last_error = r.last_error;
+    }
+    await a.save();
+  }
+}
+
+let reminderTimer = null;
+export function startAlertJobs() {
+  reminderTimer = setInterval(() => remindOpenAlerts().catch((err) => log("lỗi nhắc lại cảnh báo:", err.message)), 60 * 1000);
+  reminderTimer.unref?.();
+}
+export function stopAlertJobs() {
+  clearInterval(reminderTimer);
+  reminderTimer = null;
 }
 
 // ---- Cảnh báo ----

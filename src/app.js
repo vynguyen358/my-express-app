@@ -4,6 +4,7 @@ import swaggerUi from "swagger-ui-express";
 import routes from "./routes/index.js";
 import { swaggerGroups, specForTag } from "./config/swagger.js";
 import { notFound, errorHandler } from "./middlewares/error.js";
+import { auditMiddleware } from "./services/auditService.js";
 
 const app = express();
 
@@ -31,7 +32,7 @@ app.use(
     },
   })
 );
-app.use("/api", routes);
+app.use("/api", auditMiddleware, routes);
 
 app.use(notFound);
 app.use(errorHandler);

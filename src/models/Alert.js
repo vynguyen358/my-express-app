@@ -26,6 +26,8 @@ const alertSchema = new mongoose.Schema(
     type: { type: String, enum: ["threshold"], default: "threshold" },
     owner_id: { type: UUID, required: true, index: true },
     rule_id: { type: UUID, default: null },
+    // true: sinh từ ngưỡng chung trong Cấu hình hệ thống (không thuộc quy tắc của người dùng)
+    system_rule: { type: Boolean, default: false },
     place_id: { type: UUID, default: null },
     device_ids: { type: [UUID], default: [] },
     device_id: { type: UUID, default: null },
@@ -47,6 +49,7 @@ const alertSchema = new mongoose.Schema(
     resolve_reason: { type: String, default: null },
     acknowledged_by: { type: UUID, default: null },
     acknowledged_at: { type: Date, default: null },
+    reminded_at: { type: Date, default: null },
     seen: { type: Boolean, default: false },
   },
   { collection: "alerts", versionKey: false }

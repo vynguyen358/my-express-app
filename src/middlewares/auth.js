@@ -15,6 +15,7 @@ export async function authenticate(req, res, next) {
   }
   const user = await User.findOne({ _id: payload.sub, is_deleted: false });
   if (!user) throw new HttpError(401, "Tài khoản không tồn tại");
+  if (user.is_active === false) throw new HttpError(401, "Tài khoản đang bị khóa");
   req.user = user;
   next();
 }

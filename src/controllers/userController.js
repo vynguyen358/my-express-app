@@ -20,7 +20,7 @@ export const get = async (req, res) => {
 
 export const update = async (req, res) => {
   assertSelfOrAdmin(req);
-  res.json(await users.updateUser(req.params.id, req.body, { allowRole: isAdmin(req.user) }));
+  res.json(await users.updateUser(req.params.id, req.body, { allowRole: isAdmin(req.user), selfId: req.user._id }));
 };
 
 export const changeMyPassword = async (req, res) => {

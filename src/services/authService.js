@@ -30,5 +30,6 @@ export async function login({ username, password }) {
   const user = await User.findOne({ username, is_deleted: false }).select("+password");
   const ok = user && (await bcrypt.compare(password, user.password));
   if (!ok) throw new HttpError(401, "Sai username hoặc mật khẩu");
+  if (user.is_active === false) throw new HttpError(403, "Tài khoản đang bị khóa, liên hệ quản trị viên");
   return { accessToken: signAccessToken(user), user };
 }

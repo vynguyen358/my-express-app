@@ -4,20 +4,28 @@ import app from "./app.js";
 import { startMqtt, stopMqtt } from "./services/mqttService.js";
 import { stopDownstream } from "./services/downstreamService.js";
 import { startScheduler, stopScheduler } from "./services/automationService.js";
+import { startAlertJobs, stopAlertJobs } from "./services/alertService.js";
+import { getSettings } from "./services/settingsService.js";
+import { purgeOldLogs } from "./services/auditService.js";
 
 async function main() {
   await connectDB();
+  await getSettings(); // nạp cấu hình hệ thống (thời gian offline, …)
   const server = app.listen(env.port, () => {
     console.log(`Server chạy tại http://localhost:${env.port}  (${env.nodeEnv})`);
   });
   startMqtt();
   startScheduler();
+  startAlertJobs();
+  const purge = setInterval(() => purgeOldLogs().catch((err) => console.error("[audit]", err.message)), 60 * 60 * 1000);
+  purge.unref();
 
   // Tắt gọn khi nhấn Ctrl+C
   const shutdown = async () => {
     console.log("Đang tắt server...");
     server.close();
     stopScheduler();
+    stopAlertJobs();
     await stopMqtt();
     await stopDownstream();
     await disconnectDB();

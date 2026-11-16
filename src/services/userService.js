@@ -2,6 +2,10 @@ import bcrypt from "bcrypt";
 import User from "../models/User.js";
 import { hashPassword } from "./authService.js";
 import { HttpError } from "../utils/httpError.js";
+import Device from "../models/Device.js";
+import { toUuid } from "../utils/refs.js";
+
+const idStr = (x) => (typeof x?.toUUID === "function" ? x.toUUID().toHexString() : String(x));
 
 export async function getUser(id) {
   const user = await User.findOne({ _id: id, is_deleted: false });
@@ -9,42 +13,69 @@ export async function getUser(id) {
   return user;
 }
 
-export async function listUsers({ page = 1, limit = 20, search, role }) {
+const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+
+async function checkEmail(email, selfId = null) {
+  if (email === undefined || email === null || email === "") return null;
+  const e = String(email).trim().toLowerCase();
+  if (!EMAIL_RE.test(e)) throw new HttpError(400, "Email không hợp lệ", { fields: { email: "Email không hợp lệ" } });
+  if (await User.exists({ email: e, is_deleted: false, ...(selfId ? { _id: { $ne: selfId } } : {}) }))
+    throw new HttpError(409, "Email đã được dùng", { fields: { email: "Email đã được dùng" } });
+  return e;
+}
+
+// status: active / locked; kèm số thiết bị mỗi người sở hữu
+export async function listUsers({ page = 1, limit = 20, search, role, status }) {
   page = Math.max(1, Number(page) || 1);
   limit = Math.min(100, Math.max(1, Number(limit) || 20));
   const filter = { is_deleted: false };
   if (role) filter.role = String(role);
+  if (status === "active") filter.is_active = { $ne: false };
+  if (status === "locked") filter.is_active = false;
   if (search) {
     const re = new RegExp(String(search).replace(/[.*+?^${}()|[\]\\]/g, "\\$&"), "i");
-    filter.$or = [{ username: re }, { full_name: re }];
+    filter.$or = [{ username: re }, { full_name: re }, { email: re }];
   }
-  const [items, total] = await Promise.all([
+  const [rows, total] = await Promise.all([
     User.find(filter)
       .sort({ created_at: -1 })
       .skip((page - 1) * limit)
       .limit(limit),
     User.countDocuments(filter),
   ]);
+  const counts = await Device.aggregate([
+    { $match: { owner_id: { $in: rows.map((u) => toUuid(u._id)) } } },
+    { $group: { _id: "$owner_id", n: { $sum: 1 } } },
+  ]);
+  const countBy = new Map(counts.map((c) => [idStr(c._id), c.n]));
+  const items = rows.map((u) => ({ ...u.toJSON(), device_count: countBy.get(String(u._id)) ?? 0 }));
   return { items, total, page, limit };
 }
 
-export async function createUser({ username, password, full_name, telegram_chat_id, role }) {
+export async function createUser({ username, password, full_name, telegram_chat_id, role, email }) {
   if (await User.exists({ username })) throw new HttpError(409, "Username đã tồn tại");
   return User.create({
     username,
     full_name,
     telegram_chat_id,
     role,
+    email: await checkEmail(email),
     password: await hashPassword(password),
   });
 }
 
-export async function updateUser(id, data, { allowRole }) {
+// allowRole = admin: được đổi role, khóa / mở khóa
+export async function updateUser(id, data, { allowRole, selfId = null }) {
   const user = await getUser(id);
   for (const k of ["full_name", "telegram_chat_id"]) {
     if (data[k] !== undefined) user[k] = data[k];
   }
+  if (data.email !== undefined) user.email = await checkEmail(data.email, user._id);
   if (allowRole && data.role !== undefined) user.role = data.role;
+  if (allowRole && data.is_active !== undefined) {
+    if (selfId && String(selfId) === String(user._id) && data.is_active === false) throw new HttpError(400, "Không thể tự khóa chính mình");
+    user.is_active = Boolean(data.is_active);
+  }
   await user.save();
   return user;
 }

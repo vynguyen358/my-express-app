@@ -6,7 +6,7 @@ import DataUpstream from "../models/DataUpstream.js";
 import ControlUpstream, { CONTROL_MODES, CONTROL_SOURCES } from "../models/ControlUpstream.js";
 import { env } from "../config/env.js";
 import { evaluateRules, pauseAutomation, resetRules } from "./automationService.js";
-import { evaluateAlertRules } from "./alertService.js";
+import { evaluateAlertRules, evaluateSystemRules } from "./alertService.js";
 
 const log = (...args) => console.log("[mqtt]", ...args);
 
@@ -153,6 +153,7 @@ export async function handleData(feed, payload, now = new Date()) {
   if (r.model.kind === "sensor") {
     await evaluateRules(r.device, r.model, value, now).catch((err) => log("lỗi quy tắc tự động:", err.message));
     await evaluateAlertRules(r.device, r.model, value, now).catch((err) => log("lỗi ngưỡng cảnh báo:", err.message));
+    await evaluateSystemRules(r.device, r.model, value, now).catch((err) => log("lỗi ngưỡng chung:", err.message));
   }
   return row;
 }
