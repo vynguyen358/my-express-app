@@ -415,7 +415,7 @@ const fullSpec = swaggerJsdoc({
 });
 
 // Tách spec theo từng nhóm (tag) để Swagger UI hiển thị mỗi nhóm một trang
-export const swaggerGroups = ["Auth", "Users", "Places", "ComponentModels", "Types", "DeviceModels", "Devices", "Telemetry", "Commands", "Automation", "Images"];
+export const swaggerGroups = ["Auth", "Users", "Places", "ComponentModels", "Types", "DeviceModels", "Devices", "Telemetry", "Commands", "Automation", "Alerts", "Images"];
 
 export function specForTag(tag) {
   const paths = {};

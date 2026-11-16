@@ -10,6 +10,7 @@ import { getViewableDevice } from "../utils/deviceAccess.js";
 import { ONLINE_TIMEOUT_MS } from "../utils/online.js";
 import { checkCommand, issueCommand } from "./commandService.js";
 import { env } from "../config/env.js";
+import { clearAlertRules } from "./alertService.js";
 
 const log = (...args) => console.log("[auto]", ...args);
 
@@ -265,7 +266,11 @@ export async function deleteSchedule(deviceId, scheduleId, user) {
 
 // Thiết bị đổi chủ hoặc bị xóa: bỏ tự động hóa của chủ cũ
 export async function clearAutomation(deviceId) {
-  await Promise.all([ThresholdRule.deleteMany({ device_id: deviceId }), Schedule.deleteMany({ device_id: deviceId })]);
+  await Promise.all([
+    ThresholdRule.deleteMany({ device_id: deviceId }),
+    Schedule.deleteMany({ device_id: deviceId }),
+    clearAlertRules(deviceId),
+  ]);
 }
 
 // ---- Chạy lịch hẹn mỗi phút ----

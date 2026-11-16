@@ -18,6 +18,8 @@ export const env = {
   scheduleTz: process.env.SCHEDULE_TZ || "Asia/Ho_Chi_Minh",
   // Điều khiển tay thì tạm ngắt tự động hóa của thiết bị trong chừng này giây
   autoPauseSeconds: Number(process.env.AUTO_PAUSE_SECONDS) || 10,
+  // Bot Telegram gửi cảnh báo (kênh "telegram" của ngưỡng cảnh báo); trống thì kênh này báo lỗi
+  telegramBotToken: process.env.TELEGRAM_BOT_TOKEN || null,
   // Adafruit IO tài khoản UPSTREAM (bo -> server). Thiếu user/key thì server bỏ qua kết nối MQTT.
   // Lưu ảnh trên S3. Key lấy từ AWS_ACCESS_KEY_ID / AWS_SECRET_ACCESS_KEY (SDK tự đọc từ môi trường).
   s3: {

@@ -1,0 +1,427 @@
+import Device from "../models/Device.js";
+import DeviceModel from "../models/DeviceModel.js";
+import ComponentModel from "../models/ComponentModel.js";
+import Place from "../models/Place.js";
+import User from "../models/User.js";
+import AlertRule, { ALERT_CHANNELS } from "../models/AlertRule.js";
+import Alert from "../models/Alert.js";
+import { HttpError } from "../utils/httpError.js";
+import { getViewableDevice } from "../utils/deviceAccess.js";
+import { isOnline } from "../utils/online.js";
+import { checkCommand, issueCommand } from "./commandService.js";
+import { env } from "../config/env.js";
+
+// Ngưỡng cảnh báo (alert_rules) và cảnh báo (alerts).
+// - Số đo ngoài [min, max] liên tiếp BREACH_COUNT lần → mở cảnh báo, gửi qua các kênh của quy tắc.
+// - Trở lại trong ngưỡng (trừ một khoảng trễ nhỏ) → tự đóng cảnh báo.
+// - auto_action: vượt ngưỡng thì gửi on_breach tới actuator, bình thường lại thì gửi on_resolve.
+
+export const BREACH_COUNT = 3;
+// Khoảng trễ khi đóng cảnh báo = 2% dải đo của cảm biến, tránh đóng/mở liên tục quanh ngưỡng
+const HYSTERESIS_RATIO = 0.02;
+
+const log = (...args) => console.log("[alert]", ...args);
+
+// ---- Quyền xem: thiết bị user sở hữu hoặc được chia sẻ ----
+
+async function myDeviceIds(user) {
+  const devices = await Device.find({ $or: [{ owner_id: user._id }, { shared_with: user._id }] }, { _id: 1 });
+  return devices.map((d) => d._id);
+}
+
+// ---- Kiểm tra dữ liệu nhập ----
+
+const toNumOrNull = (v) => (v === undefined || v === null || v === "" ? null : Number(v));
+
+async function sensorOf(device, sensorModelId) {
+  let model = null;
+  try {
+    model = await ComponentModel.findById(sensorModelId);
+  } catch {
+    /* id sai định dạng */
+  }
+  if (!model || model.kind !== "sensor") return null;
+  if (!(await DeviceModel.exists({ _id: device.device_model_id, components: model._id }))) return null;
+  return model;
+}
+
+async function loadDevice(id, user) {
+  if (!id) return null;
+  try {
+    return await getViewableDevice(id, user);
+  } catch (err) {
+    if (err.status === 404 || err.status === 403 || err.name === "CastError") return null;
+    throw err;
+  }
+}
+
+// body → dữ liệu lưu; gom lỗi theo từng ô để web hiện đúng chỗ (details.fields)
+async function normalizeRule(body, user, current = null) {
+  const fields = {};
+  const merged = { ...(current?.toObject?.() ?? {}), ...body };
+
+  const name = String(merged.name ?? "").trim();
+  if (!name) fields.name = "Đặt tên cho quy tắc";
+
+  const device = await loadDevice(merged.device_id, user);
+  const sensor = device ? await sensorOf(device, merged.sensor_model_id) : null;
+  if (!sensor) fields.component_id = "Chọn cảm biến";
+
+  const min = toNumOrNull(merged.min);
+  const max = toNumOrNull(merged.max);
+  if (min === null && max === null) fields.min = fields.max = "Nhập ít nhất một ngưỡng";
+  if (min !== null && !Number.isFinite(min)) fields.min = "Phải là số";
+  if (max !== null && !Number.isFinite(max)) fields.max = "Phải là số";
+  if (sensor) {
+    const { min: lo, max: hi } = sensor.range;
+    if (!fields.min && min !== null && (min < lo || min > hi)) fields.min = `Trong khoảng ${lo} – ${hi}`;
+    if (!fields.max && max !== null && (max < lo || max > hi)) fields.max = `Trong khoảng ${lo} – ${hi}`;
+  }
+  if (!fields.min && !fields.max && min !== null && max !== null && min >= max) fields.max = "Ngưỡng trên phải lớn hơn ngưỡng dưới";
+
+  const channels = [...new Set(["dashboard", ...(Array.isArray(merged.channels) ? merged.channels : [])])];
+  if (channels.some((c) => !ALERT_CHANNELS.includes(c))) fields.channels = `Kênh hợp lệ: ${ALERT_CHANNELS.join(", ")}`;
+
+  let auto_action = null;
+  const aa = merged.auto_action;
+  if (aa && typeof aa === "object") {
+    const target = await loadDevice(aa.device_id, user);
+    if (!target) fields.target = "Chọn thiết bị chấp hành";
+    else {
+      try {
+        const breach = await checkCommand(target, { componentModelId: aa.component_model_id, mode: aa.on_breach?.mode, val: aa.on_breach?.val });
+        let resolve = null;
+        if (aa.on_resolve) {
+          resolve = (await checkCommand(target, { componentModelId: aa.component_model_id, mode: aa.on_resolve.mode, val: aa.on_resolve.val })).payload;
+        }
+        auto_action = {
+          enabled: aa.enabled !== false,
+          device_id: target._id,
+          component_model_id: breach.model._id,
+          on_breach: { mode: breach.payload.mode, val: breach.payload.val },
+          on_resolve: resolve ? { mode: resolve.mode, val: resolve.val } : null,
+        };
+      } catch (err) {
+        if (!(err instanceof HttpError)) throw err;
+        fields.target = err.message;
+      }
+    }
+  }
+
+  if (Object.keys(fields).length) throw new HttpError(400, "Quy tắc chưa hợp lệ", { fields });
+
+  // Một actuator chỉ do một quy tắc tự động đang bật điều khiển
+  const enabled = merged.enabled !== false;
+  if (auto_action?.enabled && enabled) {
+    const other = await AlertRule.findOne({
+      _id: { $ne: current?._id ?? null },
+      enabled: true,
+      "auto_action.enabled": true,
+      "auto_action.device_id": auto_action.device_id,
+      "auto_action.component_model_id": auto_action.component_model_id,
+    });
+    if (other) throw new HttpError(409, `Thiết bị đã được quy tắc "${other.name}" điều khiển. Tắt quy tắc đó hoặc chọn thiết bị khác.`);
+  }
+
+  if (channels.includes("telegram") && !user.telegram_chat_id) {
+    throw new HttpError(400, "Bạn chưa khai báo Telegram chat ID. Thêm ở trang Thông tin cá nhân hoặc bỏ chọn Telegram.");
+  }
+
+  return {
+    name,
+    enabled,
+    device_id: device._id,
+    sensor_model_id: sensor._id,
+    min,
+    max,
+    severity: merged.severity === "danger" ? "danger" : "warning",
+    channels,
+    auto_action,
+  };
+}
+
+// Kèm metric/unit của cảm biến để web hiển thị
+async function withSensorInfo(rules) {
+  const ids = [...new Set(rules.map((r) => String(r.sensor_model_id)))];
+  const models = await ComponentModel.find({ _id: { $in: ids } });
+  const by = new Map(models.map((m) => [String(m._id), m]));
+  return rules.map((r) => {
+    const m = by.get(String(r.sensor_model_id));
+    return { ...r.toJSON(), metric: m?.metric ?? null, unit: m?.unit ?? null };
+  });
+}
+
+// ---- CRUD quy tắc ----
+
+export async function listAlertRules(user) {
+  const ids = await myDeviceIds(user);
+  return withSensorInfo(await AlertRule.find({ device_id: { $in: ids } }).sort({ created_at: 1 }));
+}
+
+async function findRule(id, user) {
+  let rule = null;
+  try {
+    rule = await AlertRule.findById(id);
+  } catch {
+    /* id sai định dạng */
+  }
+  if (!rule || !(await loadDevice(rule.device_id, user))) throw new HttpError(404, "Không tìm thấy quy tắc");
+  return rule;
+}
+
+export async function createAlertRule(body, user) {
+  const data = await normalizeRule(body, user);
+  const rule = await AlertRule.create({ ...data, owner_id: user._id });
+  return (await withSensorInfo([rule]))[0];
+}
+
+export async function updateAlertRule(id, body, user) {
+  const rule = await findRule(id, user);
+  const data = await normalizeRule(body, user, rule);
+  const conditionChanged =
+    String(data.sensor_model_id) !== String(rule.sensor_model_id) || String(data.device_id) !== String(rule.device_id) || data.min !== rule.min || data.max !== rule.max;
+  rule.set(data);
+  if (conditionChanged || !data.enabled) {
+    rule.state.breach_count = 0;
+    rule.state.auto_active = false;
+  }
+  await rule.save();
+  // Tắt quy tắc / đổi điều kiện: đóng cảnh báo đang mở của nó
+  if (rule.state.alert_id && (conditionChanged || !data.enabled)) {
+    await closeAlert(rule.state.alert_id, data.enabled ? "Quy tắc đã đổi ngưỡng" : "Quy tắc bị tắt");
+    rule.state.alert_id = null;
+    await rule.save();
+  }
+  return (await withSensorInfo([rule]))[0];
+}
+
+export async function deleteAlertRule(id, user) {
+  const rule = await findRule(id, user);
+  if (rule.state.alert_id) await closeAlert(rule.state.alert_id, "Quy tắc đã bị xóa");
+  await rule.deleteOne();
+}
+
+// Thiết bị bị xóa / đổi chủ: bỏ quy tắc dùng thiết bị đó
+export async function clearAlertRules(deviceId) {
+  await AlertRule.deleteMany({ $or: [{ device_id: deviceId }, { "auto_action.device_id": deviceId }] });
+}
+
+// ---- Gửi thông báo ----
+
+async function sendTelegram(chatId, text) {
+  if (!env.telegramBotToken) return { status: "failed", last_error: "Server chưa cấu hình TELEGRAM_BOT_TOKEN" };
+  if (!chatId) return { status: "failed", last_error: "Chủ thiết bị chưa khai báo Telegram chat ID" };
+  try {
+    const res = await fetch(`https://api.telegram.org/bot${env.telegramBotToken}/sendMessage`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ chat_id: chatId, text }),
+      signal: AbortSignal.timeout(8000),
+    });
+    if (!res.ok) return { status: "failed", last_error: `Telegram trả lỗi ${res.status}` };
+    return { status: "sent", sent_at: new Date() };
+  } catch (err) {
+    return { status: "failed", last_error: `Không gửi được Telegram: ${err.message}` };
+  }
+}
+
+// Kênh tại chỗ: bật đèn LED (model "led", bật = sáng đỏ) trên một bo đang online của chủ nhà
+async function lightLamp(ownerId, rule) {
+  const lamp = await ComponentModel.findOne({ name: "led" });
+  if (!lamp) return { status: "failed", last_error: "Hệ thống chưa có linh kiện 'led'" };
+  const models = await DeviceModel.find({ components: lamp._id }, { _id: 1 });
+  const devices = await Device.find({ owner_id: ownerId, device_model_id: { $in: models.map((m) => m._id) } });
+  const target = devices.find((d) => isOnline(d));
+  if (!target) return { status: "failed", last_error: "Không có bo nào có đèn LED đang online" };
+  try {
+    await issueCommand(target, { componentModelId: lamp._id, mode: "on" }, { source: "automation", ruleId: rule._id });
+    return { status: "sent", sent_at: new Date() };
+  } catch (err) {
+    return { status: "failed", last_error: err.message };
+  }
+}
+
+async function deliver(rule, owner, text) {
+  const out = [];
+  for (const channel of rule.channels) {
+    let r;
+    if (channel === "dashboard") r = { status: "sent", sent_at: new Date() };
+    else if (channel === "telegram") r = await sendTelegram(owner?.telegram_chat_id, text);
+    else r = await lightLamp(owner?._id, rule);
+    out.push({ channel, attempts: 1, sent_at: null, last_error: null, ...r });
+  }
+  return out;
+}
+
+async function closeAlert(alertId, reason) {
+  await Alert.updateOne(
+    { _id: alertId, status: { $ne: "resolved" } },
+    { $set: { status: "resolved", resolved_at: new Date(), resolve_reason: reason } }
+  );
+}
+
+async function runAction(rule, step, why) {
+  const aa = rule.auto_action;
+  const target = await Device.findById(aa.device_id);
+  if (!target) return;
+  if (target.mode !== "custom") return log(`quy tắc "${rule.name}": bỏ qua (${why}) vì thiết bị đang ở chế độ ${target.mode}`);
+  if (target.auto_paused_until && target.auto_paused_until > new Date()) return log(`quy tắc "${rule.name}": bỏ qua (${why}) vì vừa điều khiển tay`);
+  try {
+    await issueCommand(target, { componentModelId: aa.component_model_id, mode: step.mode, val: step.val }, { source: "automation", ruleId: rule._id });
+    log(`quy tắc "${rule.name}" (${why}) -> ${step.mode} ${step.val ?? ""}`);
+  } catch (err) {
+    log(`quy tắc "${rule.name}" không gửi được lệnh:`, err.message);
+  }
+}
+
+// ---- Đánh giá khi có số đo mới (gọi từ mqttService.handleData) ----
+
+export async function evaluateAlertRules(device, sensorModel, value, now = new Date()) {
+  const rules = await AlertRule.find({ device_id: device._id, sensor_model_id: sensorModel._id, enabled: true });
+  if (!rules.length) return;
+  const h = (sensorModel.range.max - sensorModel.range.min) * HYSTERESIS_RATIO;
+
+  for (const rule of rules) {
+    const breached = rule.min !== null && value < rule.min ? "min" : rule.max !== null && value > rule.max ? "max" : null;
+    let open = rule.state.alert_id ? await Alert.findOne({ _id: rule.state.alert_id, status: { $ne: "resolved" } }) : null;
+    if (rule.state.alert_id && !open) rule.state.alert_id = null;
+
+    if (breached) {
+      rule.state.breach_count += 1;
+      if (open) {
+        open.value = value;
+        open.worst_value = breached === "max" ? Math.max(open.worst_value ?? value, value) : Math.min(open.worst_value ?? value, value);
+        await open.save();
+      } else if (rule.state.breach_count >= BREACH_COUNT) {
+        const [owner, place] = await Promise.all([
+          device.owner_id ? User.findById(device.owner_id) : null,
+          device.place_id ? Place.findById(device.place_id) : null,
+        ]);
+        const limit = breached === "max" ? rule.max : rule.min;
+        const label = (sensorModel.label || sensorModel.name).toLowerCase();
+        const message = `${place?.name || device.device_name}: ${label} ${value} ${sensorModel.unit} ${breached === "max" ? "vượt ngưỡng trên" : "dưới ngưỡng dưới"} ${limit} ${sensorModel.unit}`;
+        open = await Alert.create({
+          owner_id: device.owner_id ?? rule.owner_id,
+          rule_id: rule._id,
+          place_id: device.place_id,
+          device_ids: [device._id, ...(rule.auto_action && String(rule.auto_action.device_id) !== String(device._id) ? [rule.auto_action.device_id] : [])],
+          device_id: device._id,
+          sensor_model_id: sensorModel._id,
+          metric: sensorModel.metric,
+          value,
+          worst_value: value,
+          threshold: { min: rule.min, max: rule.max, breached },
+          severity: rule.severity,
+          message,
+          triggered_at: now,
+        });
+        rule.state.alert_id = open._id;
+        log(message);
+        open.deliveries = await deliver(rule, owner, `⚠️ ${message}`);
+        await open.save();
+      }
+      if (rule.auto_action?.enabled && !rule.state.auto_active) {
+        rule.state.auto_active = true;
+        await runAction(rule, rule.auto_action.on_breach, "vượt ngưỡng");
+      }
+    } else {
+      rule.state.breach_count = 0;
+      const safe = (b) => (b === "max" ? rule.max === null || value <= rule.max - h : rule.min === null || value >= rule.min + h);
+      if (open && safe(open.threshold.breached)) {
+        await closeAlert(open._id, "Giá trị đã trở lại an toàn");
+        rule.state.alert_id = null;
+        rule.state.last_resolved_at = now;
+      }
+      if (rule.state.auto_active && safe("max") && safe("min")) {
+        rule.state.auto_active = false;
+        if (rule.auto_action?.on_resolve) await runAction(rule, rule.auto_action.on_resolve, "trở lại bình thường");
+      }
+    }
+    await AlertRule.updateOne({ _id: rule._id }, { $set: { state: rule.state } }, { timestamps: false });
+  }
+}
+
+// ---- Cảnh báo ----
+
+const ackName = async (a) => {
+  const json = a.toJSON();
+  if (!a.acknowledged_by) return { ...json, acknowledged_by_name: null };
+  const u = await User.findById(a.acknowledged_by);
+  return { ...json, acknowledged_by_name: u?.full_name ?? null };
+};
+
+export async function listAlerts(user, { place_id, metric, severity, status, from, to, page = 1, limit = 10 } = {}) {
+  const ids = await myDeviceIds(user);
+  const filter = { device_ids: { $in: ids } };
+  if (place_id) {
+    const places = await Place.find({ $or: [{ _id: place_id }, { ancestors: place_id }] }, { _id: 1 });
+    filter.place_id = { $in: places.map((p) => p._id) };
+  }
+  if (metric) filter.metric = String(metric);
+  if (severity) filter.severity = String(severity);
+  if (status) filter.status = String(status);
+  if (from || to) {
+    filter.triggered_at = {};
+    if (from) filter.triggered_at.$gte = new Date(from);
+    if (to) filter.triggered_at.$lte = new Date(to);
+  }
+  page = Math.max(1, Number(page) || 1);
+  limit = Math.min(100, Math.max(1, Number(limit) || 10));
+  // Đang mở lên trước, rồi mới nhất trước
+  const [rows, total] = await Promise.all([
+    Alert.aggregate([
+      { $match: filter },
+      { $addFields: { _open: { $cond: [{ $eq: ["$status", "active"] }, 0, 1] } } },
+      { $sort: { _open: 1, triggered_at: -1 } },
+      { $skip: (page - 1) * limit },
+      { $limit: limit },
+      { $project: { _open: 0 } },
+    ]),
+    Alert.countDocuments(filter),
+  ]);
+  return { items: rows.map((r) => Alert.hydrate(r).toJSON()), total, page, limit };
+}
+
+export async function alertSummary(user) {
+  const ids = await myDeviceIds(user);
+  const filter = { device_ids: { $in: ids } };
+  const [active, unseen, recent] = await Promise.all([
+    Alert.countDocuments({ ...filter, status: "active" }),
+    Alert.countDocuments({ ...filter, seen: false }),
+    Alert.find(filter).sort({ triggered_at: -1 }).limit(5),
+  ]);
+  return { active, unseen, recent };
+}
+
+async function findAlert(id, user) {
+  let a = null;
+  try {
+    a = await Alert.findById(id);
+  } catch {
+    /* id sai định dạng */
+  }
+  const ids = new Set((await myDeviceIds(user)).map(String));
+  if (!a || !a.device_ids.some((d) => ids.has(String(d)))) throw new HttpError(404, "Không tìm thấy cảnh báo");
+  return a;
+}
+
+export async function getAlert(id, user) {
+  const a = await findAlert(id, user);
+  if (!a.seen) {
+    a.seen = true;
+    await a.save();
+  }
+  return ackName(a);
+}
+
+export async function acknowledgeAlert(id, user) {
+  const a = await findAlert(id, user);
+  if (a.status !== "active") {
+    throw new HttpError(409, a.status === "acknowledged" ? "Cảnh báo đã được xác nhận trước đó" : "Cảnh báo đã đóng", {
+      alert: await ackName(a),
+    });
+  }
+  Object.assign(a, { status: "acknowledged", acknowledged_by: user._id, acknowledged_at: new Date(), seen: true });
+  await a.save();
+  return ackName(a);
+}

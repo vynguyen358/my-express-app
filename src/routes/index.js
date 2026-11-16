@@ -11,6 +11,8 @@ import imageRoutes from "./imageRoutes.js";
 import commandRoutes from "./commandRoutes.js";
 import automationRoutes from "./automationRoutes.js";
 import deviceRoutes from "./deviceRoutes.js";
+import alertRuleRoutes from "./alertRuleRoutes.js";
+import alertRoutes from "./alertRoutes.js";
 
 const router = Router();
 
@@ -26,5 +28,7 @@ router.use("/devices", telemetryRoutes);
 router.use("/devices", commandRoutes);
 router.use("/devices", automationRoutes);
 router.use("/devices", deviceRoutes);
+router.use("/alert-rules", alertRuleRoutes);
+router.use("/alerts", alertRoutes);
 
 export default router;
