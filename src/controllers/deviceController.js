@@ -19,9 +19,6 @@ export const remove = async (req, res) => {
   res.status(204).end();
 };
 
-export const register = async (req, res) =>
-  res.status(201).json(await devices.registerDevice(req.user, req.body));
-
 export const mine = async (req, res) => res.json(await devices.listMyDevices(req.user));
 
 export const unregister = async (req, res) =>

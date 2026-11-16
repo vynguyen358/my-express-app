@@ -137,7 +137,7 @@ router.get("/tree", ctrl.tree);
  *     description: |
  *       Mặc định chỉ thiết bị đặt trực tiếp tại vị trí này. `recursive=true` gồm cả thiết bị ở các vị trí con
  *       (vd xem cả nhà gồm mọi tầng, phòng). Mỗi thiết bị có thêm `online` (có tin trong vòng 1 phút).
- *       Để đăng ký thêm thiết bị vào vị trí này dùng `POST /devices/register` với `place_id` của vị trí.
+ *       Thiết bị mới do kỹ thuật viên lắp qua `POST /devices/install` (chọn khách hàng và vị trí).
  *     security: [{ bearerAuth: [] }]
  *     parameters:
  *       - { in: path, name: id, required: true, schema: { type: string } }

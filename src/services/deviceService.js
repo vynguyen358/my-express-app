@@ -34,9 +34,6 @@ const CODE_LENGTH = 8;
 const generateCode = () =>
   Array.from({ length: CODE_LENGTH }, () => CODE_ALPHABET[randomInt(CODE_ALPHABET.length)]).join("");
 
-// Người dùng có thể gõ "abcd-2345" -> "ABCD2345"
-const normalizeCode = (code) => String(code ?? "").toUpperCase().replace(/[^A-Z0-9]/g, "");
-
 async function validateRefs(data) {
   if (data.type_id) await assertExists("types", data.type_id, "type_id");
   if (data.place_id) await assertExists("places", data.place_id, "place_id");
@@ -228,32 +225,6 @@ export async function deleteDevice(id) {
 }
 
 // ---- Phía người dùng ----
-
-// User nhập mã in trên bo + chọn phòng để nhận thiết bị
-export async function registerDevice(user, { registration_code, place_id, device_name }) {
-  const code = normalizeCode(registration_code);
-  if (!code) throw new HttpError(400, "Thiếu mã đăng ký");
-  if (!place_id) throw new HttpError(400, "Thiếu place_id");
-  const place = await Place.findById(place_id);
-  if (!place) throw new HttpError(400, "place_id không tồn tại");
-  if (user.role !== "admin" && String(place.user_id) !== String(user._id)) {
-    throw new HttpError(403, "Phòng không thuộc về bạn");
-  }
-
-  const $set = { owner_id: user._id, place_id, registered_at: new Date() };
-  if (device_name) $set.device_name = device_name;
-  // Cập nhật nguyên tử: chỉ thành công nếu thiết bị chưa có chủ
-  const device = await Device.findOneAndUpdate(
-    { registration_code: code, owner_id: null },
-    { $set },
-    { returnDocument: "after", runValidators: true }
-  ).select("-registration_code");
-  if (!device) {
-    const exists = await Device.exists({ registration_code: code });
-    throw exists ? new HttpError(409, "Thiết bị đã được đăng ký") : new HttpError(404, "Mã đăng ký không đúng");
-  }
-  return device;
-}
 
 // Thiết bị user sở hữu hoặc được chia sẻ
 export async function listMyDevices(user) {

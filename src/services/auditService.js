@@ -41,7 +41,7 @@ const RULES = [
     method === "PATCH" && req.user && m[1] === String(req.user._id)
       ? { action: "user.profile.updated", text: "Cập nhật hồ sơ" }
       : { action: `user.${VERB[method]}`, text: `${VERB_VI[VERB[method]]} tài khoản` }],
-  [/^\/devices\/register$/, () => ({ action: "device.registered", text: "Đăng ký thiết bị bằng mã" })],
+  [/^\/devices\/install$/, () => ({ action: "device.installed", text: "Lắp thiết bị cho khách" })],
   [/^\/devices\/([^/]+)\/commands$/, () => null], // lệnh phần cứng đã có trong collection commands
   [/^\/devices\/([^/]+)\/unregister$/, (m) => ({ action: "device.unregistered", text: "Gỡ thiết bị khỏi tài khoản", deviceId: m[1] })],
   [/^\/devices\/([^/]+)\/rules(?:\/[^/]+)?$/, (m, method) => ({ action: `config.rule.${VERB[method]}`, text: `${VERB_VI[VERB[method]]} quy tắc tự động`, deviceId: m[1] })],

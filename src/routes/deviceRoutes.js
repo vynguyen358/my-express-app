@@ -11,40 +11,6 @@ router.use(authenticate);
 
 /**
  * @openapi
- * /devices/register:
- *   post:
- *     tags: [Devices]
- *     summary: Đăng ký thiết bị bằng mã in trên bo
- *     description: |
- *       User nhập `registration_code` (không phân biệt hoa/thường, bỏ dấu gạch) và chọn phòng.
- *       Phòng phải thuộc về người gọi (tạo bằng `POST /places`). Thiết bị phải chưa có chủ; thành công thì người gọi trở thành chủ sở hữu.
- *     security: [{ bearerAuth: [] }]
- *     requestBody:
- *       required: true
- *       content:
- *         application/json:
- *           schema:
- *             type: object
- *             required: [registration_code, place_id]
- *             properties:
- *               registration_code: { type: string, example: "ABCD2345" }
- *               place_id: { type: string, example: "00000000-0000-4000-8000-000000000303" }
- *               device_name: { type: string, description: Đặt lại tên thiết bị (tùy chọn) }
- *     responses:
- *       201:
- *         description: Đăng ký thành công
- *         content:
- *           application/json:
- *             schema: { $ref: '#/components/schemas/Device' }
- *       400: { description: Thiếu mã / place_id hoặc phòng không tồn tại }
- *       403: { description: Phòng không thuộc về bạn }
- *       404: { description: Mã đăng ký không đúng }
- *       409: { description: Thiết bị đã được đăng ký }
- */
-router.post("/register", ctrl.register);
-
-/**
- * @openapi
  * /devices/mine:
  *   get:
  *     tags: [Devices]
