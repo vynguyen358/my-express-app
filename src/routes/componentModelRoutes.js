@@ -6,8 +6,8 @@ const router = Router();
 
 router.use(authenticate);
 
-// Xem: mọi user đã đăng nhập. Thêm/sửa/xóa: admin và developer.
-const canManage = authorize("admin", "developer");
+// Xem: mọi user đã đăng nhập. Thêm/sửa/xóa: chỉ admin.
+const canManage = authorize("admin"); // chỉ admin được thêm / sửa / xóa (developer chỉ xem)
 
 /**
  * @openapi
@@ -29,7 +29,7 @@ const canManage = authorize("admin", "developer");
  *       401: { description: Chưa đăng nhập }
  *   post:
  *     tags: [ComponentModels]
- *     summary: Tạo loại linh kiện (admin, developer)
+ *     summary: Tạo loại linh kiện (admin)
  *     security: [{ bearerAuth: [] }]
  *     requestBody:
  *       required: true
@@ -67,7 +67,7 @@ router.post("/", canManage, ctrl.create);
  *       404: { description: Không tìm thấy }
  *   patch:
  *     tags: [ComponentModels]
- *     summary: Cập nhật loại linh kiện (admin, developer)
+ *     summary: Cập nhật loại linh kiện (admin)
  *     security: [{ bearerAuth: [] }]
  *     parameters:
  *       - { in: path, name: id, required: true, schema: { type: string } }
@@ -88,7 +88,7 @@ router.post("/", canManage, ctrl.create);
  *       409: { description: name đã tồn tại }
  *   delete:
  *     tags: [ComponentModels]
- *     summary: Xóa loại linh kiện (admin, developer; không xóa được nếu đang có mẫu thiết bị dùng)
+ *     summary: Xóa loại linh kiện (admin; không xóa được nếu đang có mẫu thiết bị dùng)
  *     security: [{ bearerAuth: [] }]
  *     parameters:
  *       - { in: path, name: id, required: true, schema: { type: string } }
