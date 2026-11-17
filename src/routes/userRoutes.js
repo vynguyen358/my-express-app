@@ -101,6 +101,50 @@ router.patch(
 
 /**
  * @openapi
+ * /users/me/telegram:
+ *   get:
+ *     tags: [Users]
+ *     summary: Trạng thái liên kết Telegram của chính mình
+ *     security: [{ bearerAuth: [] }]
+ *     responses:
+ *       200:
+ *         description: "{ enabled: server có TELEGRAM_BOT_TOKEN, bot_username, linked, telegram_chat_id }"
+ *   delete:
+ *     tags: [Users]
+ *     summary: Hủy liên kết Telegram (xóa telegram_chat_id)
+ *     security: [{ bearerAuth: [] }]
+ *     responses:
+ *       200:
+ *         description: Người dùng sau khi hủy
+ *         content:
+ *           application/json:
+ *             schema: { $ref: '#/components/schemas/User' }
+ * /users/me/telegram/link:
+ *   post:
+ *     tags: [Users]
+ *     summary: Tạo link liên kết bot (t.me/<bot>?start=<mã>, hết hạn sau 10 phút)
+ *     description: Người dùng mở link và bấm Start, bot lưu chat ID vào tài khoản. Web gọi GET /users/me/telegram để biết đã liên kết chưa.
+ *     security: [{ bearerAuth: [] }]
+ *     responses:
+ *       200: { description: "{ url, bot_username, expires_at }" }
+ *       502: { description: Máy chủ không kết nối được Telegram }
+ *       503: { description: Máy chủ chưa cấu hình TELEGRAM_BOT_TOKEN }
+ * /users/me/telegram/test:
+ *   post:
+ *     tags: [Users]
+ *     summary: Gửi tin thử tới Telegram đã liên kết
+ *     security: [{ bearerAuth: [] }]
+ *     responses:
+ *       200: { description: "{ status: sent, sent_at }" }
+ *       400: { description: Chưa liên kết hoặc Telegram từ chối (lý do trong error) }
+ */
+router.get("/me/telegram", ctrl.telegramStatus);
+router.delete("/me/telegram", ctrl.telegramUnlink);
+router.post("/me/telegram/link", ctrl.telegramLink);
+router.post("/me/telegram/test", ctrl.telegramTest);
+
+/**
+ * @openapi
  * /users/{id}:
  *   get:
  *     tags: [Users]

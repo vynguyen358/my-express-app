@@ -4,7 +4,8 @@ import app from "./app.js";
 import { startMqtt, stopMqtt } from "./services/mqttService.js";
 import { stopDownstream } from "./services/downstreamService.js";
 import { startScheduler, stopScheduler } from "./services/automationService.js";
-import { startAlertJobs, stopAlertJobs } from "./services/alertService.js";
+import { handleTelegramAction, startAlertJobs, stopAlertJobs } from "./services/alertService.js";
+import { startTelegram, stopTelegram } from "./services/telegramService.js";
 import { getSettings } from "./services/settingsService.js";
 import { purgeOldLogs } from "./services/auditService.js";
 
@@ -17,6 +18,7 @@ async function main() {
   startMqtt();
   startScheduler();
   startAlertJobs();
+  startTelegram({ onAction: handleTelegramAction });
   const purge = setInterval(() => purgeOldLogs().catch((err) => console.error("[audit]", err.message)), 60 * 60 * 1000);
   purge.unref();
 
@@ -26,6 +28,7 @@ async function main() {
     server.close();
     stopScheduler();
     stopAlertJobs();
+    await stopTelegram();
     await stopMqtt();
     await stopDownstream();
     await disconnectDB();

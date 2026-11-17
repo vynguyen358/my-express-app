@@ -1,4 +1,5 @@
 import * as users from "../services/userService.js";
+import * as telegram from "../services/telegramService.js";
 import { HttpError } from "../utils/httpError.js";
 
 const isAdmin = (u) => u.role === "admin";
@@ -27,6 +28,12 @@ export const changeMyPassword = async (req, res) => {
   await users.changePassword(req.user._id, req.body);
   res.json({ message: "Đã đổi mật khẩu" });
 };
+
+// Liên kết bot Telegram của chính mình
+export const telegramStatus = async (req, res) => res.json(await telegram.telegramStatus(req.user));
+export const telegramLink = async (req, res) => res.json(await telegram.createLink(req.user));
+export const telegramUnlink = async (req, res) => res.json(await telegram.unlink(req.user));
+export const telegramTest = async (req, res) => res.json(await telegram.sendTest(req.user));
 
 export const resetPassword = async (req, res) => {
   await users.resetPassword(req.params.id, req.body.new_password);

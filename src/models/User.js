@@ -11,6 +11,9 @@ const userSchema = new mongoose.Schema(
     password: { type: String, required: true, select: false },
     full_name: { type: String, required: true, trim: true },
     telegram_chat_id: { type: String, default: null },
+    // Mã liên kết bot Telegram (t.me/<bot>?start=<mã>), dùng một lần, hết hạn sau 10 phút
+    telegram_link_code: { type: String, default: null, select: false },
+    telegram_link_expires: { type: Date, default: null, select: false },
     email: { type: String, default: null, trim: true, lowercase: true },
     // Liên hệ của khách hàng: kỹ thuật viên dùng khi lắp đặt / bảo trì thiết bị
     phone: { type: String, default: null, trim: true },
@@ -30,6 +33,8 @@ const userSchema = new mongoose.Schema(
 userSchema.set('toJSON', {
   transform: (_doc, ret) => {
     delete ret.password;
+    delete ret.telegram_link_code;
+    delete ret.telegram_link_expires;
     return ret;
   },
 });

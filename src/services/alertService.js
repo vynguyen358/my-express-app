@@ -12,6 +12,8 @@ import { isOnline } from "../utils/online.js";
 import { checkCommand, issueCommand } from "./commandService.js";
 import { env } from "../config/env.js";
 import { getSettings } from "./settingsService.js";
+import { editMessage, escapeHtml, sendMessage } from "./telegramService.js";
+import { writeAudit } from "./auditService.js";
 
 // Ngưỡng cảnh báo (alert_rules) và cảnh báo (alerts).
 // - Số đo ngoài [min, max] liên tiếp BREACH_COUNT lần → mở cảnh báo, gửi qua các kênh của quy tắc.
@@ -126,7 +128,7 @@ async function normalizeRule(body, user, current = null) {
   }
 
   if (channels.includes("telegram") && !user.telegram_chat_id) {
-    throw new HttpError(400, "Bạn chưa khai báo Telegram chat ID. Thêm ở trang Thông tin cá nhân hoặc bỏ chọn Telegram.");
+    throw new HttpError(400, "Bạn chưa liên kết Telegram. Vào trang Thông tin cá nhân để liên kết hoặc bỏ chọn Telegram.");
   }
 
   return {
@@ -210,22 +212,73 @@ export async function clearAlertRules(deviceId) {
 
 // ---- Gửi thông báo ----
 
-export async function sendTelegram(chatId, text) {
-  if (!env.telegramBotToken) return { status: "failed", last_error: "Server chưa cấu hình TELEGRAM_BOT_TOKEN" };
-  if (!chatId) return { status: "failed", last_error: "Chủ thiết bị chưa khai báo Telegram chat ID" };
-  try {
-    const res = await fetch(`https://api.telegram.org/bot${env.telegramBotToken}/sendMessage`, {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ chat_id: chatId, text }),
-      signal: AbortSignal.timeout(8000),
-    });
-    if (!res.ok) return { status: "failed", last_error: `Telegram trả lỗi ${res.status}` };
-    return { status: "sent", sent_at: new Date() };
-  } catch (err) {
-    return { status: "failed", last_error: `Không gửi được Telegram: ${err.message}` };
-  }
+// Tin văn bản thường (vd tin thử của admin)
+export const sendTelegram = (chatId, text) => sendMessage(chatId, escapeHtml(text));
+
+const TG_KEEP_MESSAGES = 20;
+const fmtNum = (v) => (v === null || v === undefined ? "–" : Number.isInteger(v) ? String(v) : String(Math.round(v * 100) / 100));
+const fmtTime = (d) =>
+  new Intl.DateTimeFormat("vi-VN", { timeZone: env.scheduleTz, hour: "2-digit", minute: "2-digit", day: "2-digit", month: "2-digit", year: "numeric" }).format(new Date(d));
+
+// "Nhà của tôi › Tầng 1 › Phòng khách"
+async function placePath(placeId) {
+  if (!placeId) return null;
+  const place = await Place.findById(placeId);
+  if (!place) return null;
+  const parents = place.ancestors?.length ? await Place.find({ _id: { $in: place.ancestors } }) : [];
+  const byId = new Map(parents.map((p) => [String(p._id), p.name]));
+  return [...place.ancestors.map((id) => byId.get(String(id))).filter(Boolean), place.name].join(" › ");
 }
+
+// Nội dung tin Telegram của một cảnh báo (HTML); footer = dòng trạng thái thêm khi đã xác nhận / đóng
+async function alertHtml(alert, { reminder = false, footer = "" } = {}) {
+  const [device, sensor, path] = await Promise.all([
+    alert.device_id ? Device.findById(alert.device_id) : null,
+    alert.sensor_model_id ? ComponentModel.findById(alert.sensor_model_id) : null,
+    placePath(alert.place_id),
+  ]);
+  const unit = sensor?.unit ? ` ${sensor.unit}` : "";
+  const label = sensor?.label || sensor?.name || alert.metric || "Giá trị";
+  const { breached, min, max } = alert.threshold ?? {};
+  const limit = breached === "max" ? `vượt ngưỡng trên ${fmtNum(max)}${unit}` : breached === "min" ? `dưới ngưỡng dưới ${fmtNum(min)}${unit}` : "";
+  const worst = alert.worst_value !== null && alert.worst_value !== alert.value ? ` · ${breached === "min" ? "thấp" : "cao"} nhất ${fmtNum(alert.worst_value)}${unit}` : "";
+  const lines = [
+    ...(reminder ? ["🔔 <b>Nhắc lại</b> · chưa ai xác nhận"] : []),
+    alert.severity === "danger" ? "🔴 <b>CẢNH BÁO NGUY HIỂM</b>" : "🟠 <b>Cảnh báo</b>",
+    "",
+    `<b>${escapeHtml(label)}: ${fmtNum(alert.value)}${escapeHtml(unit)}</b>${limit ? ` (${escapeHtml(limit)})` : ""}${escapeHtml(worst)}`,
+    ...(path ? [`📍 ${escapeHtml(path)}`] : []),
+    ...(device ? [`📟 ${escapeHtml(device.device_name)}`] : []),
+    `🕒 ${fmtTime(alert.triggered_at)}${alert.system_rule ? " · ngưỡng chung của hệ thống" : ""}`,
+  ];
+  return lines.join("\n") + (footer ? `\n\n${footer}` : "");
+}
+
+const ACK_PREFIX = "ack:";
+const ackButtons = (alert) => [[{ text: "✅ Đã biết", callback_data: `${ACK_PREFIX}${alert._id}` }]];
+
+// Gửi cảnh báo kèm nút "Đã biết"; nhớ message_id để sau này sửa tin (alert được lưu bởi nơi gọi)
+async function sendAlertTelegram(chatId, alert, { reminder = false } = {}) {
+  if (!chatId) return { status: "failed", last_error: "Chủ thiết bị chưa liên kết Telegram" };
+  const r = await sendMessage(chatId, await alertHtml(alert, { reminder }), { buttons: ackButtons(alert) });
+  if (r.status === "sent") alert.telegram_messages = [...(alert.telegram_messages ?? []), { chat_id: String(chatId), message_id: r.message_id }].slice(-TG_KEEP_MESSAGES);
+  return { status: r.status, sent_at: r.sent_at ?? null, last_error: r.last_error ?? null };
+}
+
+// Cảnh báo đã xác nhận / đóng: sửa mọi tin Telegram của nó (thêm trạng thái, bỏ nút)
+async function refreshTelegram(alert) {
+  if (!alert?.telegram_messages?.length) return;
+  let footer;
+  if (alert.status === "acknowledged") {
+    const u = alert.acknowledged_by ? await User.findById(alert.acknowledged_by) : null;
+    footer = `✅ Đã xác nhận${u ? ` bởi <b>${escapeHtml(u.full_name)}</b>` : ""} lúc ${fmtTime(alert.acknowledged_at ?? new Date())}`;
+  } else if (alert.status === "resolved") {
+    footer = `🟢 Đã đóng${alert.resolve_reason ? `: ${escapeHtml(alert.resolve_reason)}` : ""} lúc ${fmtTime(alert.resolved_at ?? new Date())}`;
+  } else return;
+  const html = await alertHtml(alert, { footer });
+  for (const m of alert.telegram_messages) await editMessage(m.chat_id, m.message_id, html);
+}
+const refreshTelegramLater = (alert) => refreshTelegram(alert).catch((err) => log("không cập nhật được tin Telegram:", err.message));
 
 // Kênh tại chỗ: bật đèn LED (model "led", bật = sáng đỏ) trên một bo đang online của chủ nhà
 async function lightLamp(ownerId, ruleId) {
@@ -244,13 +297,13 @@ async function lightLamp(ownerId, ruleId) {
 }
 
 // cooldown: cảnh báo cùng loại vừa đóng gần đây → chỉ hiện trên dashboard, không gửi lại Telegram / đèn
-async function deliver(channels, owner, text, { ruleId = null, cooldown = false } = {}) {
+async function deliver(channels, owner, alert, { ruleId = null, cooldown = false } = {}) {
   const out = [];
   for (const channel of channels) {
     let r;
     if (channel === "dashboard") r = { status: "sent", sent_at: new Date() };
     else if (cooldown) r = { status: "skipped", attempts: 0, last_error: "Trong thời gian chờ sau cảnh báo trước" };
-    else if (channel === "telegram") r = await sendTelegram(owner?.telegram_chat_id, text);
+    else if (channel === "telegram") r = await sendAlertTelegram(owner?.telegram_chat_id, alert);
     else r = await lightLamp(owner?._id, ruleId);
     out.push({ channel, attempts: 1, sent_at: null, last_error: null, ...r });
   }
@@ -264,10 +317,12 @@ const inCooldown = async (lastResolvedAt, now) => {
 };
 
 async function closeAlert(alertId, reason) {
-  await Alert.updateOne(
+  const alert = await Alert.findOneAndUpdate(
     { _id: alertId, status: { $ne: "resolved" } },
-    { $set: { status: "resolved", resolved_at: new Date(), resolve_reason: reason } }
+    { $set: { status: "resolved", resolved_at: new Date(), resolve_reason: reason } },
+    { new: true }
   );
+  refreshTelegramLater(alert);
 }
 
 async function runAction(rule, step, why) {
@@ -327,7 +382,7 @@ export async function evaluateAlertRules(device, sensorModel, value, now = new D
         });
         rule.state.alert_id = open._id;
         log(message);
-        open.deliveries = await deliver(rule.channels, owner, `⚠️ ${message}`, {
+        open.deliveries = await deliver(rule.channels, owner, open, {
           ruleId: rule._id,
           cooldown: await inCooldown(rule.state.last_resolved_at, now),
         });
@@ -397,7 +452,7 @@ export async function evaluateSystemRules(device, sensorModel, value, now = new 
         triggered_at: now,
       });
       log(message);
-      alert.deliveries = await deliver(rule.channels, owner, `⚠️ ${message}`, { cooldown: await inCooldown(st.last_resolved_at, now) });
+      alert.deliveries = await deliver(rule.channels, owner, alert, { cooldown: await inCooldown(st.last_resolved_at, now) });
       await alert.save();
     }
   } else {
@@ -422,7 +477,7 @@ export async function remindOpenAlerts(now = new Date()) {
   }).limit(50);
   for (const a of alerts) {
     const owner = await User.findById(a.owner_id);
-    const r = await sendTelegram(owner?.telegram_chat_id, `🔔 Nhắc lại: ${a.message} (chưa ai xác nhận)`);
+    const r = await sendAlertTelegram(owner?.telegram_chat_id, a, { reminder: true });
     a.reminded_at = now;
     const d = a.deliveries.find((x) => x.channel === "telegram");
     if (d) {
@@ -527,5 +582,28 @@ export async function acknowledgeAlert(id, user) {
   }
   Object.assign(a, { status: "acknowledged", acknowledged_by: user._id, acknowledged_at: new Date(), seen: true });
   await a.save();
+  refreshTelegramLater(a);
   return ackName(a);
+}
+
+// Bấm nút "Đã biết" trên Telegram: xác nhận thay cho tài khoản đã liên kết với chat đó
+export async function handleTelegramAction(data, chatId) {
+  if (!data.startsWith(ACK_PREFIX)) return null;
+  const alertId = data.slice(ACK_PREFIX.length);
+  const users = await User.find({ telegram_chat_id: chatId, is_deleted: false, is_active: { $ne: false } });
+  if (!users.length) return "Chat này chưa liên kết với tài khoản SmartHome nào";
+  for (const user of users) {
+    try {
+      await acknowledgeAlert(alertId, user);
+      await writeAudit({ action: "alert.acknowledged", user, details: "Xác nhận cảnh báo qua Telegram" });
+      return "Đã xác nhận cảnh báo";
+    } catch (err) {
+      if (err.status === 409) {
+        refreshTelegramLater(await Alert.findById(alertId));
+        return err.message;
+      }
+      if (err.status !== 404) throw err;
+    }
+  }
+  return "Tài khoản của bạn không còn quyền với cảnh báo này";
 }

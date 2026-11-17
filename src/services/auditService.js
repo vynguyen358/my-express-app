@@ -36,6 +36,9 @@ const RULES = [
   [/^\/auth\/login$/, () => null], // ghi riêng trong authController (biết được thành công / thất bại)
   [/^\/auth\/register$/, () => ({ action: "auth.register", text: "Đăng ký tài khoản người dùng" })],
   [/^\/users\/me\/password$/, () => ({ action: "user.password_changed", text: "Đổi mật khẩu cá nhân" })],
+  [/^\/users\/me\/telegram\/link$/, () => null], // chỉ tạo mã; ghi nhật ký khi bot liên kết xong
+  [/^\/users\/me\/telegram\/test$/, () => null],
+  [/^\/users\/me\/telegram$/, () => ({ action: "user.telegram.unlinked", text: "Hủy liên kết Telegram" })],
   [/^\/users\/([^/]+)\/password$/, () => ({ action: "user.password_reset", text: "Đặt lại mật khẩu" })],
   [/^\/users(?:\/([^/]+))?$/, (m, method, req) =>
     method === "PATCH" && req.user && m[1] === String(req.user._id)

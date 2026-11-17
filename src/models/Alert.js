@@ -44,6 +44,11 @@ const alertSchema = new mongoose.Schema(
     status: { type: String, enum: ALERT_STATUSES, default: "active", index: true },
     message: { type: String, default: "" },
     deliveries: { type: [deliverySchema], default: [] },
+    // Các tin Telegram đã gửi cho cảnh báo này: khi xác nhận / đóng thì sửa tin, bỏ nút "Đã biết"
+    telegram_messages: {
+      type: [new mongoose.Schema({ chat_id: { type: String, required: true }, message_id: { type: Number, required: true } }, { _id: false })],
+      default: [],
+    },
     triggered_at: { type: Date, default: () => new Date(), expires: 180 * 24 * 60 * 60 },
     resolved_at: { type: Date, default: null },
     resolve_reason: { type: String, default: null },
