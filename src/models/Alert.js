@@ -15,6 +15,8 @@ const deliverySchema = new mongoose.Schema(
     attempts: { type: Number, default: 1 },
     sent_at: { type: Date, default: null },
     last_error: { type: String, default: null },
+    // Lỗi tạm thời (mạng, Telegram quá tải): thời điểm gửi lại; null = không gửi lại nữa
+    next_retry_at: { type: Date, default: null },
   },
   { _id: false }
 );

@@ -68,30 +68,94 @@ export async function getBotUsername() {
   return botUsername;
 }
 
+// ---- Hàng đợi gửi ----
+// Telegram giới hạn khoảng 30 tin/giây cho cả bot và 1 tin/giây cho mỗi chat; vượt thì trả 429 kèm retry_after.
+// Mọi lệnh gửi / sửa tin đi qua một hàng đợi: cách nhau tối thiểu GLOBAL_GAP_MS, mỗi chat cách nhau PER_CHAT_GAP_MS.
+// Gặp 429: tạm dừng cả hàng đợi đúng số giây Telegram yêu cầu rồi gửi lại (tối đa MAX_429_RETRIES lần).
+
+const GLOBAL_GAP_MS = 40;
+const PER_CHAT_GAP_MS = 1100;
+const MAX_429_RETRIES = 3;
+const MAX_429_WAIT_SECONDS = 60;
+
+const delay = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+let queueTail = Promise.resolve();
+let lastSentAt = 0;
+let pausedUntil = 0;
+const lastSentByChat = new Map();
+
+function enqueue(chatId, task) {
+  const run = queueTail.then(async () => {
+    for (;;) {
+      const ready = Math.max(pausedUntil, lastSentAt + GLOBAL_GAP_MS, (lastSentByChat.get(chatId) ?? 0) + PER_CHAT_GAP_MS);
+      if (ready <= Date.now()) break;
+      await delay(ready - Date.now());
+    }
+    lastSentAt = Date.now();
+    lastSentByChat.set(chatId, lastSentAt);
+    if (lastSentByChat.size > 500) for (const [k, t] of lastSentByChat) if (lastSentAt - t > PER_CHAT_GAP_MS) lastSentByChat.delete(k);
+    return task();
+  });
+  queueTail = run.catch(() => {});
+  return run;
+}
+
+async function queuedCall(chatId, method, body) {
+  for (let attempt = 0; ; attempt++) {
+    const r = await enqueue(String(chatId), () => call(method, body));
+    const wait = Number(r.parameters?.retry_after) || 1;
+    if (r.error_code !== 429 || attempt >= MAX_429_RETRIES || wait > MAX_429_WAIT_SECONDS) return r;
+    pausedUntil = Math.max(pausedUntil, Date.now() + wait * 1000);
+    log(`Telegram yêu cầu chờ ${wait} giây (gửi quá nhanh), sẽ gửi lại`);
+  }
+}
+
+// Lỗi tạm thời (mạng, Telegram quá tải, 429 chờ quá lâu): nên gửi lại sau
+const isTransient = (r) => !r.error_code || r.error_code === 429 || r.error_code >= 500;
+
+// Chat không còn nhận được tin (người dùng chặn bot, xóa tài khoản, chat ID sai): gỡ liên kết để không gửi mãi
+const isGone = (r) => r.error_code === 403 || (r.error_code === 400 && /chat not found|user is deactivated|bot was kicked/i.test(r.description ?? ""));
+
+async function unlinkChat(chatId, reason) {
+  const users = await User.find({ telegram_chat_id: String(chatId) });
+  if (!users.length) return;
+  await User.updateMany({ telegram_chat_id: String(chatId) }, { $set: { telegram_chat_id: null } });
+  for (const user of users) {
+    log(`gỡ liên kết @${user.username}: ${reason}`);
+    await writeAudit({ action: "user.telegram.unlinked", level: "warn", user, details: `Tự gỡ liên kết Telegram: ${reason}` });
+  }
+}
+
 // buttons: [[{ text, callback_data } | { text, url }]] (mỗi mảng con là một hàng nút)
+// Kết quả: { status: "sent", sent_at, message_id } hoặc { status: "failed", last_error, retryable }
 export async function sendMessage(chatId, html, { buttons = null } = {}) {
-  if (!telegramEnabled()) return { status: "failed", last_error: "Server chưa cấu hình TELEGRAM_BOT_TOKEN" };
-  if (!chatId) return { status: "failed", last_error: "Người nhận chưa liên kết Telegram" };
+  if (!telegramEnabled()) return { status: "failed", last_error: "Server chưa cấu hình TELEGRAM_BOT_TOKEN", retryable: false };
+  if (!chatId) return { status: "failed", last_error: "Người nhận chưa liên kết Telegram", retryable: false };
+  let r;
   try {
-    const r = await call("sendMessage", {
+    r = await queuedCall(chatId, "sendMessage", {
       chat_id: chatId,
       text: html,
       parse_mode: "HTML",
       link_preview_options: { is_disabled: true },
       ...(buttons ? { reply_markup: { inline_keyboard: buttons } } : {}),
     });
-    if (!r.ok) return { status: "failed", last_error: explain(r) };
-    return { status: "sent", sent_at: new Date(), message_id: r.result.message_id };
   } catch (err) {
-    return { status: "failed", last_error: `Không gửi được Telegram: ${err.message}` };
+    return { status: "failed", last_error: `Không gửi được Telegram: ${err.message}`, retryable: true };
   }
+  if (r.ok) return { status: "sent", sent_at: new Date(), message_id: r.result.message_id };
+  if (isGone(r)) {
+    await unlinkChat(chatId, explain(r));
+    return { status: "failed", last_error: `${explain(r)} (đã gỡ liên kết, cần liên kết lại ở trang Thông tin cá nhân)`, retryable: false };
+  }
+  return { status: "failed", last_error: explain(r), retryable: isTransient(r) };
 }
 
 // Sửa nội dung tin đã gửi và bỏ nút bấm (lỗi thì bỏ qua: tin quá cũ, đã bị xóa, nội dung không đổi…)
 export async function editMessage(chatId, messageId, html) {
   if (!telegramEnabled()) return;
   try {
-    const r = await call("editMessageText", {
+    const r = await queuedCall(chatId, "editMessageText", {
       chat_id: chatId,
       message_id: messageId,
       text: html,

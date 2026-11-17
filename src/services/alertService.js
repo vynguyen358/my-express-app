@@ -257,12 +257,17 @@ async function alertHtml(alert, { reminder = false, footer = "" } = {}) {
 const ACK_PREFIX = "ack:";
 const ackButtons = (alert) => [[{ text: "✅ Đã biết", callback_data: `${ACK_PREFIX}${alert._id}` }]];
 
+// Gửi lại tin cảnh báo Telegram bị lỗi tạm thời: sau 1, 5 rồi 15 phút (tối đa 4 lần gửi), chỉ khi cảnh báo còn mở
+const RETRY_DELAYS_MINUTES = [1, 5, 15];
+const nextRetryAt = (r, attempts, now = Date.now()) =>
+  r.status !== "sent" && r.retryable && attempts <= RETRY_DELAYS_MINUTES.length ? new Date(new Date(now).getTime() + RETRY_DELAYS_MINUTES[attempts - 1] * 60000) : null;
+
 // Gửi cảnh báo kèm nút "Đã biết"; nhớ message_id để sau này sửa tin (alert được lưu bởi nơi gọi)
 async function sendAlertTelegram(chatId, alert, { reminder = false } = {}) {
-  if (!chatId) return { status: "failed", last_error: "Chủ thiết bị chưa liên kết Telegram" };
+  if (!chatId) return { status: "failed", last_error: "Chủ thiết bị chưa liên kết Telegram", retryable: false };
   const r = await sendMessage(chatId, await alertHtml(alert, { reminder }), { buttons: ackButtons(alert) });
   if (r.status === "sent") alert.telegram_messages = [...(alert.telegram_messages ?? []), { chat_id: String(chatId), message_id: r.message_id }].slice(-TG_KEEP_MESSAGES);
-  return { status: r.status, sent_at: r.sent_at ?? null, last_error: r.last_error ?? null };
+  return { status: r.status, sent_at: r.sent_at ?? null, last_error: r.last_error ?? null, retryable: Boolean(r.retryable) };
 }
 
 // Cảnh báo đã xác nhận / đóng: sửa mọi tin Telegram của nó (thêm trạng thái, bỏ nút)
@@ -303,7 +308,10 @@ async function deliver(channels, owner, alert, { ruleId = null, cooldown = false
     let r;
     if (channel === "dashboard") r = { status: "sent", sent_at: new Date() };
     else if (cooldown) r = { status: "skipped", attempts: 0, last_error: "Trong thời gian chờ sau cảnh báo trước" };
-    else if (channel === "telegram") r = await sendAlertTelegram(owner?.telegram_chat_id, alert);
+    else if (channel === "telegram") {
+      const t = await sendAlertTelegram(owner?.telegram_chat_id, alert);
+      r = { status: t.status, sent_at: t.sent_at, last_error: t.last_error, next_retry_at: nextRetryAt(t, 1) };
+    }
     else r = await lightLamp(owner?._id, ruleId);
     out.push({ channel, attempts: 1, sent_at: null, last_error: null, ...r });
   }
@@ -482,16 +490,42 @@ export async function remindOpenAlerts(now = new Date()) {
     const d = a.deliveries.find((x) => x.channel === "telegram");
     if (d) {
       d.attempts += 1;
-      if (r.status === "sent") d.sent_at = now;
+      if (r.status === "sent") Object.assign(d, { status: "sent", sent_at: now, next_retry_at: null });
       else d.last_error = r.last_error;
     }
     await a.save();
   }
 }
 
+// ---- Gửi lại tin Telegram bị lỗi tạm thời (chạy mỗi phút) ----
+
+export async function retryFailedTelegram(now = new Date()) {
+  const alerts = await Alert.find({
+    status: "active",
+    deliveries: { $elemMatch: { channel: "telegram", status: "failed", next_retry_at: { $ne: null, $lte: now } } },
+  }).limit(50);
+  for (const a of alerts) {
+    const d = a.deliveries.find((x) => x.channel === "telegram");
+    const owner = await User.findById(a.owner_id);
+    const r = await sendAlertTelegram(owner?.telegram_chat_id, a);
+    d.attempts += 1;
+    if (r.status === "sent") Object.assign(d, { status: "sent", sent_at: r.sent_at, last_error: null, next_retry_at: null });
+    else Object.assign(d, { last_error: r.last_error, next_retry_at: nextRetryAt(r, d.attempts, now) });
+    await a.save();
+    log(`gửi lại Telegram cho cảnh báo ${a._id} (lần ${d.attempts}): ${r.status === "sent" ? "thành công" : r.last_error}`);
+  }
+}
+
 let reminderTimer = null;
 export function startAlertJobs() {
-  reminderTimer = setInterval(() => remindOpenAlerts().catch((err) => log("lỗi nhắc lại cảnh báo:", err.message)), 60 * 1000);
+  let busy = false; // lượt trước chưa xong (vd đang chờ Telegram hết giới hạn tốc độ) thì bỏ qua lượt này
+  reminderTimer = setInterval(async () => {
+    if (busy) return;
+    busy = true;
+    await remindOpenAlerts().catch((err) => log("lỗi nhắc lại cảnh báo:", err.message));
+    await retryFailedTelegram().catch((err) => log("lỗi gửi lại Telegram:", err.message));
+    busy = false;
+  }, 60 * 1000);
   reminderTimer.unref?.();
 }
 export function stopAlertJobs() {
