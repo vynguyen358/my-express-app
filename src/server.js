@@ -6,6 +6,7 @@ import { stopDownstream } from "./services/downstreamService.js";
 import { startScheduler, stopScheduler } from "./services/automationService.js";
 import { handleTelegramAction, startAlertJobs, stopAlertJobs } from "./services/alertService.js";
 import { startTelegram, stopTelegram } from "./services/telegramService.js";
+import { startRealtime, stopRealtime } from "./services/realtimeService.js";
 import { getSettings } from "./services/settingsService.js";
 import { purgeOldLogs } from "./services/auditService.js";
 
@@ -15,6 +16,7 @@ async function main() {
   const server = app.listen(env.port, () => {
     console.log(`Server chạy tại http://localhost:${env.port}  (${env.nodeEnv})`);
   });
+  startRealtime(server);
   startMqtt();
   startScheduler();
   startAlertJobs();
@@ -25,6 +27,7 @@ async function main() {
   // Tắt gọn khi nhấn Ctrl+C
   const shutdown = async () => {
     console.log("Đang tắt server...");
+    await stopRealtime(); // đóng luôn HTTP server
     server.close();
     stopScheduler();
     stopAlertJobs();

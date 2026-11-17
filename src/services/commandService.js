@@ -4,6 +4,7 @@ import DeviceModel from "../models/DeviceModel.js";
 import { HttpError } from "../utils/httpError.js";
 import { getViewableDevice } from "../utils/deviceAccess.js";
 import { isOnline } from "../utils/online.js";
+import { emitToDevice } from "./realtimeService.js";
 import { publishCommand } from "./downstreamService.js";
 
 const DEFAULT_LIMIT = 50;
@@ -67,6 +68,7 @@ export async function issueCommand(device, body, { source = "dashboard", issuedB
     issued_by: issuedBy,
     rule_id: ruleId,
   });
+  emitToDevice(device, "command", { command: command.toJSON() });
   return { ...command.toJSON(), online: isOnline(device) };
 }
 

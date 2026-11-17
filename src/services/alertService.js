@@ -14,6 +14,7 @@ import { env } from "../config/env.js";
 import { getSettings } from "./settingsService.js";
 import { editMessage, escapeHtml, sendMessage } from "./telegramService.js";
 import { writeAudit } from "./auditService.js";
+import { emitAlert } from "./realtimeService.js";
 
 // Ngưỡng cảnh báo (alert_rules) và cảnh báo (alerts).
 // - Số đo ngoài [min, max] liên tiếp BREACH_COUNT lần → mở cảnh báo, gửi qua các kênh của quy tắc.
@@ -331,6 +332,7 @@ async function closeAlert(alertId, reason) {
     { new: true }
   );
   refreshTelegramLater(alert);
+  emitAlert(alert);
 }
 
 async function runAction(rule, step, why) {
@@ -395,6 +397,7 @@ export async function evaluateAlertRules(device, sensorModel, value, now = new D
           cooldown: await inCooldown(rule.state.last_resolved_at, now),
         });
         await open.save();
+        emitAlert(open, { created: true });
       }
       if (rule.auto_action?.enabled && !rule.state.auto_active) {
         rule.state.auto_active = true;
@@ -462,6 +465,7 @@ export async function evaluateSystemRules(device, sensorModel, value, now = new 
       log(message);
       alert.deliveries = await deliver(rule.channels, owner, alert, { cooldown: await inCooldown(st.last_resolved_at, now) });
       await alert.save();
+      emitAlert(alert, { created: true });
     }
   } else {
     st.count = 0;
@@ -617,6 +621,7 @@ export async function acknowledgeAlert(id, user) {
   Object.assign(a, { status: "acknowledged", acknowledged_by: user._id, acknowledged_at: new Date(), seen: true });
   await a.save();
   refreshTelegramLater(a);
+  emitAlert(a);
   return ackName(a);
 }
 

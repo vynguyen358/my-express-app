@@ -7,6 +7,8 @@ import ControlUpstream, { CONTROL_MODES, CONTROL_SOURCES } from "../models/Contr
 import { env } from "../config/env.js";
 import { evaluateRules, pauseAutomation, resetRules } from "./automationService.js";
 import { evaluateAlertRules, evaluateSystemRules } from "./alertService.js";
+import { deviceInfo, emitDeviceStatus, emitToDevice } from "./realtimeService.js";
+import { isOnline } from "../utils/online.js";
 
 const log = (...args) => console.log("[mqtt]", ...args);
 
@@ -91,7 +93,9 @@ async function resolve(feed, deviceId) {
 
 // Mọi tin hợp lệ đều chứng tỏ thiết bị còn sống
 async function touchDevice(device, now) {
+  const wasOnline = isOnline(device, now.getTime());
   await Device.updateOne({ _id: device._id }, { $set: { last_seen: now, status: 1 } }, { timestamps: false });
+  if (!wasOnline) emitDeviceStatus(device, true, now);
 }
 
 // Bo gửi kèm mã phiên `boot` (đổi mỗi lần khởi động). Mã mới = linh kiện vừa về 0,
@@ -149,6 +153,7 @@ export async function handleData(feed, payload, now = new Date()) {
     meta: { deviceId: r.device._id, componentModelId: r.model._id },
     value,
   });
+  emitToDevice(r.device, "device:data", { deviceId: String(r.device._id), componentModelId: String(r.model._id), value, ts: now, device: deviceInfo(r.device) });
   // Quy tắc tự động theo ngưỡng của cảm biến này (lỗi ở đây không làm mất số đo đã ghi)
   if (r.model.kind === "sensor") {
     await evaluateRules(r.device, r.model, value, now).catch((err) => log("lỗi quy tắc tự động:", err.message));
@@ -183,6 +188,15 @@ export async function handleControl(feed, payload, now = new Date()) {
     mode: payload.mode,
     val,
     source: payload.source,
+  });
+  emitToDevice(r.device, "device:control", {
+    deviceId: String(r.device._id),
+    componentModelId: String(r.model._id),
+    mode: payload.mode,
+    val,
+    source: payload.source,
+    ts: now,
+    device: deviceInfo(r.device),
   });
   // Bấm nút A/B tại bo = điều khiển tay: tạm ngắt tự động
   if (payload.source === "button") {
